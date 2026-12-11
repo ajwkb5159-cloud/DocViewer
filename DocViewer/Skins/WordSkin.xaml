@@ -1,0 +1,477 @@
+<UserControl x:Class="DocViewer.Skins.WordSkin"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#FFFFFF" UseLayoutRounding="True" SnapsToDevicePixels="True"
+             TextOptions.TextFormattingMode="Display"
+             FontFamily="Microsoft YaHei UI, Segoe UI">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="31" />
+            <RowDefinition Height="99" />
+            <RowDefinition Height="21" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="25" />
+        </Grid.RowDefinitions>
+
+        <!-- ============ 标签页行 ============ -->
+        <Grid Grid.Row="0" Background="#F3F2F1">
+            <StackPanel Orientation="Horizontal" Margin="6,0,0,0">
+                <ToggleButton x:Name="TabFile" Style="{StaticResource RibbonTab}" Content="文件" Foreground="#1F4E79" Click="OnTabClick" />
+                <ToggleButton x:Name="TabHome" Style="{StaticResource RibbonTab}" Content="开始" IsChecked="True" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="插入" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="绘图" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="设计" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="布局" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="引用" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="邮件" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="审阅" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="视图" Click="OnTabClick" />
+                <ToggleButton Style="{StaticResource RibbonTab}" Content="帮助" Click="OnTabClick" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
+                <Border Style="{StaticResource FakeCombo}" Width="168" Height="21" CornerRadius="11" Margin="0,0,12,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="22" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Ellipse Width="8" Height="8" Stroke="#8A8A8A" StrokeThickness="1.2"
+                                     HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1,1,0,0" />
+                            <Line X1="8" Y1="8" X2="12" Y2="12" Stroke="#8A8A8A" StrokeThickness="1.2" />
+                        </Grid>
+                        <TextBlock Grid.Column="1" Text="搜索" FontSize="11" Foreground="#9B9B9B" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+                <TextBlock Text="登录" FontSize="11.5" Foreground="#555555" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock Text="共享" FontSize="11.5" Foreground="#555555" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <!-- ============ 功能区 ============ -->
+        <Grid Grid.Row="1" Background="#FFFFFF">
+            <StackPanel Orientation="Horizontal" Margin="2,3,0,0">
+
+                <!-- 剪贴板 -->
+                <Border Style="{StaticResource RibbonGroup}" BorderThickness="0" Width="196">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="15" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                            <Button Style="{StaticResource RbBig}" ToolTip="粘贴 (Ctrl+V)">
+                                <StackPanel>
+                                    <Canvas Width="26" Height="26" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                        <Path Data="M5,7 H21 V23 H5 Z" Fill="#7A7A7A" />
+                                        <Path Data="M9,4 H17 V9 H9 Z" Fill="#FFFFFF" Stroke="#7A7A7A" StrokeThickness="1.4" />
+                                        <Rectangle Canvas.Left="9" Canvas.Top="12" Width="8" Height="1.5" Fill="#FFFFFF" />
+                                        <Rectangle Canvas.Left="9" Canvas.Top="16" Width="8" Height="1.5" Fill="#FFFFFF" />
+                                    </Canvas>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,0">
+                                        <TextBlock Text="粘贴" FontSize="11" Foreground="#3F3F3F" />
+                                        <Path Data="M0,0 L4,0 L2,3 Z" Fill="#6B6B6B" Margin="3,7,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Button>
+                            <StackPanel Margin="2,0,0,0">
+                                <Button Style="{StaticResource RbWide}" ToolTip="剪切 (Ctrl+X)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Canvas Width="14" Height="14" Margin="0,0,4,0">
+                                            <Line X1="2" Y1="2" X2="11" Y2="11" Stroke="#5F5F5F" StrokeThickness="1.3" />
+                                            <Line X1="11" Y1="2" X2="2" Y2="11" Stroke="#5F5F5F" StrokeThickness="1.3" />
+                                            <Ellipse Canvas.Left="0.5" Canvas.Top="10" Width="3.4" Height="3.4" Stroke="#5F5F5F" StrokeThickness="1.1" />
+                                            <Ellipse Canvas.Left="9.5" Canvas.Top="10" Width="3.4" Height="3.4" Stroke="#5F5F5F" StrokeThickness="1.1" />
+                                        </Canvas>
+                                        <TextBlock Text="剪切" FontSize="11" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbWide}" ToolTip="复制 (Ctrl+C)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Canvas Width="14" Height="14" Margin="0,0,4,0">
+                                            <Rectangle Canvas.Left="1" Canvas.Top="4" Width="8" Height="9" Stroke="#5F5F5F" StrokeThickness="1.1" Fill="White" />
+                                            <Rectangle Canvas.Left="5" Canvas.Top="1" Width="8" Height="9" Stroke="#5F5F5F" StrokeThickness="1.1" Fill="White" />
+                                        </Canvas>
+                                        <TextBlock Text="复制" FontSize="11" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbWide}" ToolTip="格式刷">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Canvas Width="14" Height="14" Margin="0,0,4,0">
+                                            <Rectangle Canvas.Left="2" Canvas.Top="1" Width="7" Height="5" Fill="#5F5F5F" />
+                                            <Rectangle Canvas.Left="3" Canvas.Top="6" Width="5" Height="8" Fill="#8A8A8A" />
+                                        </Canvas>
+                                        <TextBlock Text="格式刷" FontSize="11" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="剪贴板" Style="{StaticResource GroupLabel}" />
+                    </Grid>
+                </Border>
+
+                <!-- 字体 -->
+                <Border Style="{StaticResource RibbonGroup}" Width="350">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="15" />
+                        </Grid.RowDefinitions>
+                        <StackPanel VerticalAlignment="Top">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource FakeCombo}" Width="130">
+                                    <Grid>
+                                        <TextBlock Text="等线 (中文正文)" FontSize="11" VerticalAlignment="Center" Margin="5,0,0,0" Foreground="#2B2B2B" />
+                                        <TextBlock Text="▾" FontSize="9" HorizontalAlignment="Right" Margin="0,0,4,0" VerticalAlignment="Center" Foreground="#666666" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource FakeCombo}" Width="46">
+                                    <Grid>
+                                        <TextBlock Text="12" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#2B2B2B" />
+                                        <TextBlock Text="▾" FontSize="9" HorizontalAlignment="Right" Margin="0,0,3,0" VerticalAlignment="Center" Foreground="#666666" />
+                                    </Grid>
+                                </Border>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="增大字号" Click="OnFontBigger">
+                                    <StackPanel>
+                                        <TextBlock Text="A" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                        <Path Data="M0,0 L6,0 L3,-4 Z" Fill="#4B4B4B" HorizontalAlignment="Center" Margin="0,0,0,2" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="减小字号" Click="OnFontSmaller">
+                                    <StackPanel>
+                                        <TextBlock Text="A" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                        <Path Data="M0,0 L6,0 L3,4 Z" Fill="#4B4B4B" HorizontalAlignment="Center" Margin="0,0,0,2" />
+                                    </StackPanel>
+                                </Button>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="4,3,4,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="以不同方式突出显示文本" Click="OnNoop">
+                                    <TextBlock Text="A" FontSize="12" FontWeight="Bold" Foreground="#2F5496" />
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <ToggleButton Style="{StaticResource RbToggle}" ToolTip="加粗 (Ctrl+B)" Click="OnNoop">
+                                    <TextBlock Text="B" FontSize="13" FontWeight="Bold" FontFamily="Times New Roman" />
+                                </ToggleButton>
+                                <ToggleButton Style="{StaticResource RbToggle}" ToolTip="倾斜 (Ctrl+I)" Click="OnNoop">
+                                    <TextBlock Text="I" FontSize="13" FontStyle="Italic" FontFamily="Times New Roman" />
+                                </ToggleButton>
+                                <ToggleButton Style="{StaticResource RbToggle}" ToolTip="下划线 (Ctrl+U)" Click="OnNoop">
+                                    <TextBlock Text="U" FontSize="12" TextDecorations="Underline" />
+                                </ToggleButton>
+                                <ToggleButton Style="{StaticResource RbToggle}" ToolTip="删除线" Click="OnNoop">
+                                    <TextBlock Text="S" FontSize="12" TextDecorations="Strikethrough" />
+                                </ToggleButton>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="4,3,4,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="下标" Click="OnNoop">
+                                    <TextBlock FontSize="11">
+                                        <Run Text="x" /><Run Text="2" FontSize="8" BaselineAlignment="Subscript" />
+                                    </TextBlock>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="上标" Click="OnNoop">
+                                    <TextBlock FontSize="11">
+                                        <Run Text="x" /><Run Text="2" FontSize="8" BaselineAlignment="Superscript" />
+                                    </TextBlock>
+                                </Button>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="4,3,4,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="突出显示" Click="OnNoop">
+                                    <Canvas Width="16" Height="16">
+                                        <Rectangle Canvas.Left="2" Canvas.Top="2" Width="9" Height="8" Fill="#FFE58C" Stroke="#B79B2B" StrokeThickness="0.8" />
+                                        <Rectangle Canvas.Left="10" Canvas.Top="8" Width="4" Height="6" Fill="#B79B2B" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="字体颜色" Click="OnNoop">
+                                    <StackPanel>
+                                        <TextBlock Text="A" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                                        <Rectangle Width="14" Height="3" Fill="#C00000" Margin="0,1,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="清除所有格式" Click="OnNoop">
+                                    <Canvas Width="16" Height="16">
+                                        <Path Data="M3,11 L10,4 L14,8 L7,15 Z" Fill="#E8E8E8" Stroke="#5F5F5F" StrokeThickness="1" />
+                                        <Path Data="M3,11 L10,4 L12,6 L5,13 Z" Fill="#5F5F5F" />
+                                    </Canvas>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="字体" Style="{StaticResource GroupLabel}" />
+                    </Grid>
+                </Border>
+
+                <!-- 段落 -->
+                <Border Style="{StaticResource RibbonGroup}" Width="290">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="15" />
+                        </Grid.RowDefinitions>
+                        <StackPanel VerticalAlignment="Top">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource RbSmall}" ToolTip="项目符号" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Ellipse Canvas.Left="1" Canvas.Top="2.5" Width="2.4" Height="2.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="6" Canvas.Top="3" Width="8.5" Height="1.4" Fill="#4B4B4B" />
+                                        <Ellipse Canvas.Left="1" Canvas.Top="6.8" Width="2.4" Height="2.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="6" Canvas.Top="7.3" Width="8.5" Height="1.4" Fill="#4B4B4B" />
+                                        <Ellipse Canvas.Left="1" Canvas.Top="11.1" Width="2.4" Height="2.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="6" Canvas.Top="11.6" Width="8.5" Height="1.4" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="编号" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <TextBlock Text="1." FontSize="6.5" Canvas.Left="0" Canvas.Top="0.5" />
+                                        <Rectangle Canvas.Left="7" Canvas.Top="2.6" Width="8" Height="1.4" Fill="#4B4B4B" />
+                                        <TextBlock Text="2." FontSize="6.5" Canvas.Left="0" Canvas.Top="5" />
+                                        <Rectangle Canvas.Left="7" Canvas.Top="7.1" Width="8" Height="1.4" Fill="#4B4B4B" />
+                                        <TextBlock Text="3." FontSize="6.5" Canvas.Left="0" Canvas.Top="9.5" />
+                                        <Rectangle Canvas.Left="7" Canvas.Top="11.6" Width="8" Height="1.4" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="多级列表" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Rectangle Canvas.Left="1" Canvas.Top="2.5" Width="2" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="5" Canvas.Top="2.5" Width="9" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="4" Canvas.Top="6.7" Width="2" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="8" Canvas.Top="6.7" Width="6" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="4" Canvas.Top="10.9" Width="2" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="8" Canvas.Top="10.9" Width="6" Height="1.4" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="3,3,3,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="减少缩进量" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Path Data="M6,7.5 L11,4.5 L11,10.5 Z" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="1" Canvas.Top="2" Width="13" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="6" Canvas.Top="12" Width="8" Height="1.4" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="增加缩进量" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Path Data="M6,7.5 L11,4.5 L11,10.5 Z" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="1" Canvas.Top="2" Width="13" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="1" Canvas.Top="12" Width="13" Height="1.4" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="3,3,3,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="排序" Click="OnNoop">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="A" FontSize="10" />
+                                        <Path Data="M0,0 L5,0 L2.5,4 Z" Fill="#4B4B4B" Margin="2,4,1,0" />
+                                        <TextBlock Text="Z" FontSize="10" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="显示/隐藏编辑标记" Click="OnNoop">
+                                    <TextBlock Text="¶" FontSize="14" Foreground="#4B4B4B" />
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Button Style="{StaticResource RbSmall}" ToolTip="左对齐" Click="OnNoop">
+                                    <StackPanel>
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,1,0,0" HorizontalAlignment="Left" />
+                                        <Rectangle Width="10" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Left" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Left" />
+                                        <Rectangle Width="8" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Left" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="居中" Click="OnNoop">
+                                    <StackPanel>
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,1,0,0" HorizontalAlignment="Center" />
+                                        <Rectangle Width="10" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                                        <Rectangle Width="8" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="右对齐" Click="OnNoop">
+                                    <StackPanel>
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,1,0,0" HorizontalAlignment="Right" />
+                                        <Rectangle Width="10" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Right" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Right" />
+                                        <Rectangle Width="8" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" HorizontalAlignment="Right" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="两端对齐" Click="OnNoop">
+                                    <StackPanel>
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,1,0,0" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" />
+                                        <Rectangle Width="15" Height="1.6" Fill="#4B4B4B" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Rectangle Width="1" Height="18" Fill="#E2E2E2" Margin="3,3,3,0" />
+                                <Button Style="{StaticResource RbSmall}" ToolTip="行和段落间距" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Rectangle Canvas.Left="1" Canvas.Top="2" Width="9" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="1" Canvas.Top="6.8" Width="9" Height="1.4" Fill="#4B4B4B" />
+                                        <Rectangle Canvas.Left="1" Canvas.Top="11.6" Width="9" Height="1.4" Fill="#4B4B4B" />
+                                        <Path Data="M11,3 L14,3 L12.5,1 Z" Fill="#4B4B4B" />
+                                        <Path Data="M11,12 L14,12 L12.5,14 Z" Fill="#4B4B4B" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="底纹" Click="OnNoop">
+                                    <Canvas Width="15" Height="15">
+                                        <Path Data="M6.5,2 L13,8.5 L7,14.5 L0.5,8 Z" Fill="#D9D9D9" Stroke="#6B6B6B" StrokeThickness="1" />
+                                        <Path Data="M8,9 L12,9 L10,14 Z" Fill="#7F7F7F" />
+                                    </Canvas>
+                                </Button>
+                                <Button Style="{StaticResource RbSmall}" ToolTip="边框" Click="OnNoop">
+                                    <Rectangle Width="14" Height="12" Stroke="#5F5F5F" StrokeThickness="1" Fill="Transparent" />
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="段落" Style="{StaticResource GroupLabel}" />
+                    </Grid>
+                </Border>
+
+                <!-- 样式 -->
+                <Border Style="{StaticResource RibbonGroup}" Width="210">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="15" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="0,2,0,0">
+                            <Border Width="56" Height="44" Background="#FFFFFF" BorderBrush="#C9C9C9" BorderThickness="1" CornerRadius="2" Margin="0,0,5,0">
+                                <StackPanel Margin="5,4,0,0">
+                                    <TextBlock Text="AaBbCc" FontSize="9.5" FontFamily="宋体" Foreground="#2F5496" />
+                                    <TextBlock Text="正文" FontSize="9" Margin="0,3,0,0" Foreground="#333333" />
+                                </StackPanel>
+                            </Border>
+                            <Border Width="56" Height="44" Background="#FFFFFF" BorderBrush="#C9C9C9" BorderThickness="1" CornerRadius="2" Margin="0,0,5,0">
+                                <StackPanel Margin="5,4,0,0">
+                                    <TextBlock Text="AaBbCc" FontSize="9.5" FontFamily="微软雅黑" FontWeight="Bold" Foreground="#2F5496" />
+                                    <TextBlock Text="标题 1" FontSize="9" Margin="0,3,0,0" Foreground="#333333" />
+                                </StackPanel>
+                            </Border>
+                            <Border Width="56" Height="44" Background="#FFFFFF" BorderBrush="#C9C9C9" BorderThickness="1" CornerRadius="2">
+                                <StackPanel Margin="5,4,0,0">
+                                    <TextBlock Text="AaBbCc" FontSize="9.5" FontFamily="微软雅黑" FontWeight="Bold" Foreground="#2E74B5" />
+                                    <TextBlock Text="标题 2" FontSize="9" Margin="0,3,0,0" Foreground="#333333" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="样式" Style="{StaticResource GroupLabel}" />
+                    </Grid>
+                </Border>
+
+                <!-- 编辑 -->
+                <Border Style="{StaticResource RibbonGroup}" Width="112">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="15" />
+                        </Grid.RowDefinitions>
+                        <StackPanel VerticalAlignment="Top" Margin="0,1,0,0">
+                            <Button Style="{StaticResource RbWide}" ToolTip="查找 (Ctrl+F)" Click="OnFind">
+                                <StackPanel Orientation="Horizontal">
+                                    <Grid Width="13" Height="13" Margin="0,0,5,0">
+                                        <Ellipse Width="8" Height="8" Stroke="#5F5F5F" StrokeThickness="1.2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1,1,0,0" />
+                                        <Line X1="8" Y1="8" X2="12" Y2="12" Stroke="#5F5F5F" StrokeThickness="1.2" />
+                                    </Grid>
+                                    <TextBlock Text="查找" FontSize="11" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource RbWide}" ToolTip="替换" Click="OnNoop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Canvas Width="13" Height="13" Margin="0,0,5,0">
+                                        <Path Data="M1,4 L8,4 L8,1 L12,5 L8,9 L8,6 L1,6 Z" Fill="#5F5F5F" />
+                                    </Canvas>
+                                    <TextBlock Text="替换" FontSize="11" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource RbWide}" ToolTip="选择" Click="OnNoop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Canvas Width="13" Height="13" Margin="0,0,5,0">
+                                        <Path Data="M2,1 L2,11 L5,8 L8,13 L10,12 L7,7 L11,7 Z" Fill="#5F5F5F" />
+                                    </Canvas>
+                                    <TextBlock Text="选择" FontSize="11" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="编辑" Style="{StaticResource GroupLabel}" />
+                    </Grid>
+                </Border>
+
+            </StackPanel>
+        </Grid>
+
+        <!-- ============ 标尺 ============ -->
+        <Canvas x:Name="RulerCanvas" Grid.Row="2" Background="#F3F2F1" ClipToBounds="True" />
+
+        <!-- ============ 页面 ============ -->
+        <Grid Grid.Row="3" Background="#E6E6E6">
+            <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border x:Name="PageBorder" Background="#FFFFFF" BorderBrush="#C4C4C4" BorderThickness="1"
+                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,16" ClipToBounds="True">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="9" ShadowDepth="1" Direction="270" Opacity="0.20" Color="#000000" />
+                    </Border.Effect>
+                    <Grid>
+                        <ItemsControl x:Name="LinesHost" VerticalAlignment="Top" IsHitTestVisible="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Text}" FontFamily="{Binding FontFamily}"
+                                               FontSize="{Binding FontSize}" FontWeight="{Binding FontWeight}"
+                                               Foreground="{Binding Foreground}" LineHeight="{Binding LineHeight}"
+                                               LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap"
+                                               Margin="{Binding Margin}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="HeaderLeft" VerticalAlignment="Top" HorizontalAlignment="Left"
+                                   FontSize="12" Foreground="#8C8C8C" />
+                        <TextBlock x:Name="HeaderRight" VerticalAlignment="Top" HorizontalAlignment="Right"
+                                   FontSize="12" Foreground="#8C8C8C" Text="内部资料" />
+                        <Rectangle x:Name="HeaderRule" VerticalAlignment="Top" Height="1" Fill="#D0D0D0" />
+                        <TextBlock x:Name="PageNumberText" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                   FontSize="10" Foreground="#9A9A9A" />
+                    </Grid>
+                </Border>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============ 状态栏 ============ -->
+        <Grid Grid.Row="4" Background="#F3F2F1">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="PageStatusText" Style="{StaticResource StatusText}" Text="第 1 页，共 1 页" />
+                <Rectangle Style="{StaticResource StatusSep}" />
+                <TextBlock x:Name="WordCountText" Style="{StaticResource StatusText}" Text="0 个字" />
+                <Rectangle Style="{StaticResource StatusSep}" />
+                <TextBlock Text="中文(中国)" Style="{StaticResource StatusText}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0">
+                <Button Style="{StaticResource RbSmall}" ToolTip="阅读视图" Click="OnNoop">
+                    <Canvas Width="15" Height="13">
+                        <Rectangle Width="11" Height="9" Stroke="#5F5F5F" StrokeThickness="1" Canvas.Left="2" Canvas.Top="2" />
+                    </Canvas>
+                </Button>
+                <Button Style="{StaticResource RbSmall}" ToolTip="页面视图" Click="OnNoop">
+                    <Canvas Width="15" Height="13">
+                        <Rectangle Width="11" Height="9" Stroke="#5F5F5F" StrokeThickness="1" Canvas.Left="2" Canvas.Top="2" />
+                        <Line X1="4" Y1="5" X2="11" Y2="5" Stroke="#A0A0A0" StrokeThickness="1" />
+                    </Canvas>
+                </Button>
+                <Button Style="{StaticResource RbSmall}" ToolTip="Web 版式视图" Click="OnNoop">
+                    <Canvas Width="15" Height="13">
+                        <Rectangle Width="11" Height="9" Stroke="#5F5F5F" StrokeThickness="1" Canvas.Left="2" Canvas.Top="2" />
+                        <Line X1="2" Y1="5" X2="13" Y2="5" Stroke="#A0A0A0" StrokeThickness="1" />
+                    </Canvas>
+                </Button>
+                <Rectangle Width="1" Height="12" Fill="#D8D8D8" Margin="8,0,10,0" />
+                <Button Style="{StaticResource RbSmall}" ToolTip="缩小" Click="OnZoomOut">
+                    <TextBlock Text="−" FontSize="14" Foreground="#4A4A4A" />
+                </Button>
+                <Slider x:Name="ZoomSlider" Width="78" Height="16" Minimum="40" Maximum="250" Value="100"
+                        IsMoveToPointEnabled="True" VerticalAlignment="Center" ValueChanged="OnZoomSliderChanged" />
+                <Button Style="{StaticResource RbSmall}" ToolTip="放大" Click="OnZoomIn">
+                    <TextBlock Text="+" FontSize="13" Foreground="#4A4A4A" />
+                </Button>
+                <TextBlock x:Name="ZoomText" Text="100%" FontSize="11.5" Foreground="#4A4A4A" Width="40"
+                           VerticalAlignment="Center" TextAlignment="Center" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

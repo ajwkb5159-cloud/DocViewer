@@ -1,0 +1,21 @@
+# Build output
+DocViewer/bin/
+DocViewer/obj/
+DocViewer/.vs/
+
+# Published build (download from GitHub Releases)
+DocViewer-win64/
+DocViewer-win64.zip
+
+# Local test artifacts
+_test/
+release/
+
+# User / IDE files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Agent workspace metadata
+.zcode/

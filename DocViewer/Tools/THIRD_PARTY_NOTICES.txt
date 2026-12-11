@@ -1,0 +1,20 @@
+fqsidecar.exe — 第三方组件说明
+================================
+
+组件名称：fqsidecar
+版本：sidecar-0.1.0（2026-11-08 发布，Pre-release）
+来源：https://github.com/Yolkbun/ex-libris-sidecar
+发布页：https://github.com/Yolkbun/ex-libris-sidecar/releases/tag/sidecar-0.1.0
+许可证：GNU General Public License v3.0 (GPL-3.0)
+SHA-256：5276983bd5f2c52f79f7e3756b62b299a9b6c576bc4b62304dc98861093de078
+
+说明：
+- DocViewer 仅在用户阅读番茄小说、且书源设置中启用 sidecar 时启动该程序。
+- fqsidecar.exe 作为独立进程运行，只监听 127.0.0.1 的随机端口，通过 HTTP + 随机 token
+  与 DocViewer 通信；DocViewer 不链接、不修改、不内嵌该程序的代码。
+- sidecar 复用 ch6vip/fqapp 的 Rust 核心，用于番茄小说 App 协议的设备注册、请求签名与
+  正文解密。它只读取当前匿名设备可见的免费章节，不绕过付费/会员鉴权。
+- 该程序按 GPL-3.0 分发，不提供任何担保。完整源代码与许可证见上方仓库。
+- 如果不需要番茄全文，可以删除本文件与 fqsidecar.exe，DocViewer 会自动回退到网页正文。
+
+DocViewer 与番茄小说、字节跳动、Ex Libris、ch6vip/fqapp 均无关联。

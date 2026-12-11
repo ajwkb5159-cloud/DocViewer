@@ -1,0 +1,35 @@
+<Window x:Class="DocViewer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="2026年Q4部门工作总结.docx - Word"
+        Width="1440" Height="900"
+        MinWidth="1040" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        WindowState="Maximized"
+        Background="#FFFFFF"
+        AllowDrop="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Window.ContextMenu>
+        <ContextMenu>
+            <MenuItem Header="打开文档…" InputGestureText="Ctrl+O" Click="OnMenuOpen" />
+            <MenuItem Header="文件检索…" InputGestureText="Ctrl+L" Click="OnMenuLibrary" />
+            <MenuItem Header="文档目录…" InputGestureText="Ctrl+F" Click="OnMenuNav" />
+            <MenuItem Header="重新加载本章" InputGestureText="Ctrl+R" Click="OnMenuRetry" />
+            <MenuItem Header="快捷键说明" InputGestureText="F1" Click="OnMenuHelp" />
+            <Separator />
+            <MenuItem Header="伪装外壳">
+                <MenuItem x:Name="MenuWord" Header="Word 文档" IsCheckable="True" IsChecked="True" Tag="word" Click="OnMenuSkin" />
+                <MenuItem x:Name="MenuExcel" Header="Excel 表格" IsCheckable="True" Tag="excel" Click="OnMenuSkin" />
+                <MenuItem x:Name="MenuPdf" Header="PDF 阅读器" IsCheckable="True" Tag="pdf" Click="OnMenuSkin" />
+            </MenuItem>
+            <MenuItem x:Name="MenuTopmost" Header="窗口置顶" IsCheckable="True" Click="OnMenuTopmost" />
+            <Separator />
+            <MenuItem Header="退出" Click="OnMenuExit" />
+        </ContextMenu>
+    </Window.ContextMenu>
+
+    <ContentControl x:Name="SkinHost" />
+
+</Window>
