@@ -90,6 +90,7 @@ public partial class HelpWindow : Window
                 Items = new List<HelpItem>
                 {
                     new() { Keys = "七猫 / 番茄 / 纵横", Text = "支持搜索、目录、正文和书库/榜单浏览" },
+                    new() { Keys = "流畅翻章", Text = "读到新章节后，会自动准备好前后各 3 章；关闭软件后自动清空" },
                     new() { Keys = "番茄小说全文", Text = "优先读取全文；读取失败时，自动改用网页上能显示的部分" },
                     new() { Keys = "付费 / 会员章节", Text = "不会破解；如果你有账号，可以在书源设置里填写自己的登录信息" },
                     new() { Keys = "书源管理", Text = "Ctrl+L → 管理书源，可以打开或关闭书源、填写登录信息、添加自己的书源" }
@@ -111,7 +112,7 @@ public partial class HelpWindow : Window
                 Title = "隐私",
                 Items = new List<HelpItem>
                 {
-                    new() { Keys = "正文", Text = "按章实时获取，不下载整本小说" },
+                    new() { Keys = "正文", Text = "按章实时获取，不下载整本小说；前后几章只是临时准备，关闭软件后清空" },
                     new() { Keys = "本地记录", Text = "只保存读到哪里、阅读历史和书源设置，不保存小说正文" },
                     new() { Keys = "网络", Text = "只会连接你选择的小说网站，不会发到别的地方" }
                 }

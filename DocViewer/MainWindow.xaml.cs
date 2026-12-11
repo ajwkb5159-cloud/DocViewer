@@ -42,6 +42,9 @@ public partial class MainWindow : Window
     private int _historyChapter = -1;
     private int _historyPage = -1;
     private string _historySkin = "";
+    private ChapterPrefetcher? _prefetcher;
+    private CancellationTokenSource? _onlineCts;
+    private bool _closing;
 
     public MainWindow()
     {
@@ -64,7 +67,9 @@ public partial class MainWindow : Window
         Drop += OnDrop;
         Closing += (_, _) =>
         {
+            _closing = true;
             SaveState();
+            StopOnlineSession();
             OnlineLibrary.Instance.Shutdown();
         };
     }
@@ -555,6 +560,16 @@ public partial class MainWindow : Window
             await Task.Delay(350);
             log.Add($"gochapter 6 -> chapter {_chapter + 1} title={_book.Chapters[_chapter].Title} pages={_pages.Count}");
 
+            if (_book.IsOnline && _book.Chapters.Count > 8)
+            {
+                await WaitForCurrentChapterAsync(15000);
+                await WaitForPrefetchWindowAsync(5, 20000);
+                int loaded = Enumerable.Range(2, 6).Count(i => _book.Chapters[i].IsLoaded);
+                log.Add($"prefetch around 6 -> {loaded}/6 loaded");
+                if (loaded < 2)
+                    throw new InvalidOperationException("在线预取窗口没有生效");
+            }
+
             _fontScale = 1.1;
             Repaginate(render: true);
             log.Add($"font 1.1 -> pages={_pages.Count}");
@@ -642,7 +657,7 @@ public partial class MainWindow : Window
                 RenderLoading(message, error);
             }
             if (string.IsNullOrWhiteSpace(chapter.LoadError))
-                _ = EnsureOnlineChapterAsync(_chapter, false);
+                _ = EnsureOnlineChapterAsync(_chapter, _pendingLastPage);
             return;
         }
 
@@ -726,15 +741,64 @@ public partial class MainWindow : Window
         if (_loadingChapter == index) return;
 
         var chapter = _book.Chapters[index];
-        if (chapter.IsLoaded) return;
+        if (chapter.IsLoaded)
+        {
+            if (_chapter == index) UpdatePrefetchWindow();
+            return;
+        }
 
         _loadingChapter = index;
         int generation = _bookGeneration;
         var book = _book;
+        var prefetcher = _prefetcher;
+        bool paused = false;
+
         try
         {
-            var result = await OnlineLibrary.Instance.FetchChapterAsync(book, index, CancellationToken.None);
-            if (generation != _bookGeneration || !ReferenceEquals(book, _book)) return;
+            OnlineChapterResult result;
+            var inFlight = prefetcher?.GetInFlight(index);
+            if (inFlight != null)
+            {
+                // 目标章正好在预取：复用同一个请求，避免取消后重新拉一次
+                try
+                {
+                    result = _onlineCts is { } cts
+                        ? await inFlight.WaitAsync(cts.Token)
+                        : await inFlight;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                if (prefetcher != null)
+                {
+                    await prefetcher.PauseAsync();
+                    paused = true;
+                }
+
+                if (chapter.IsLoaded)
+                {
+                    if (_chapter == index)
+                    {
+                        _pendingLastPage = toLast;
+                        Repaginate(render: true);
+                        UpdatePrefetchWindow();
+                        SaveState();
+                    }
+                    return;
+                }
+
+                // 暂停/换书期间可能已经切走了，别再为旧书发起新请求
+                if (generation != _bookGeneration || !ReferenceEquals(book, _book) || _closing) return;
+
+                result = await OnlineLibrary.Instance.FetchChapterAsync(
+                    book, index, _onlineCts?.Token ?? CancellationToken.None);
+            }
+
+            if (generation != _bookGeneration || !ReferenceEquals(book, _book) || _closing) return;
 
             if (result.Ok)
             {
@@ -748,19 +812,26 @@ public partial class MainWindow : Window
                 {
                     _pendingLastPage = toLast;
                     Repaginate(render: true);
+                    UpdatePrefetchWindow();
                 }
                 SaveState();
             }
             else
             {
+                if (_onlineCts?.IsCancellationRequested == true || _closing) return;
                 chapter.LoadError = result.Error;
                 chapter.IsUnavailable = result.IsUnavailable;
                 if (_chapter == index)
                     RenderLoading("本章暂时无法加载\n\n" + result.Error, isError: true);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // 关闭/换书/前台暂停取消：不写错误，也不覆盖已有正文
+        }
         finally
         {
+            if (paused) prefetcher?.Resume();
             if (_loadingChapter == index) _loadingChapter = -1;
         }
     }
@@ -795,6 +866,7 @@ public partial class MainWindow : Window
         {
             _chapter++;
             _page = 0;
+            UpdatePrefetchWindow();
             Repaginate(render: true);
             SaveState();
             return;
@@ -824,6 +896,7 @@ public partial class MainWindow : Window
         {
             _chapter--;
             _page = 0;
+            UpdatePrefetchWindow();
             if (_book.IsOnline && !_book.Chapters[_chapter].IsLoaded)
             {
                 _pendingLastPage = true;
@@ -849,6 +922,7 @@ public partial class MainWindow : Window
         _page = 0;
         _pendingLoadPage = -1;
         _pendingLastPage = false;
+        UpdatePrefetchWindow();
         Repaginate(render: true);
         SaveState();
     }
@@ -905,6 +979,36 @@ public partial class MainWindow : Window
         _loadingChapter = -1;
         _pendingLastPage = false;
         _pendingLoadPage = -1;
+
+        _prefetcher?.Dispose();
+        _prefetcher = null;
+
+        _onlineCts?.Cancel();
+        _onlineCts?.Dispose();
+        _onlineCts = null;
+
+        // 换书/关软件：取消排队与进行中的请求，并清空已经缓存在内存里的正文
+        ChapterPrefetcher.ClearLoadedChapters(_book);
+    }
+
+    private void StartOnlineSession(Book book)
+    {
+        _onlineCts?.Cancel();
+        _onlineCts?.Dispose();
+        _onlineCts = new CancellationTokenSource();
+
+        int interval = SourceStore.Find(book.SourceId)?.RequestIntervalMs ?? 1200;
+        _prefetcher = new ChapterPrefetcher(book,
+            (b, index, ct) => OnlineLibrary.Instance.FetchChapterAsync(b, index, ct),
+            Math.Max(200, interval));
+    }
+
+    private void UpdatePrefetchWindow()
+    {
+        if (!_book.IsOnline || _prefetcher == null) return;
+        if (_chapter < 0 || _chapter >= _book.Chapters.Count) return;
+        if (!_book.Chapters[_chapter].IsLoaded) return;
+        _prefetcher.UpdateWindow(_chapter);
     }
 
     private void AdoptOnlineBook(Book book, bool resume, int chapter = -1, int page = -1)
@@ -932,7 +1036,9 @@ public partial class MainWindow : Window
         _pendingLastPage = false;
         _loadingChapter = -1;
 
+        StartOnlineSession(book);
         Repaginate(render: true);
+        UpdatePrefetchWindow();
         SaveState();
     }
 
@@ -1001,6 +1107,23 @@ public partial class MainWindow : Window
             if (chapter.IsLoaded || !string.IsNullOrWhiteSpace(chapter.LoadError)) break;
             if (Environment.TickCount - start >= timeoutMs) break;
             await Task.Delay(120);
+        }
+    }
+
+    private async Task WaitForPrefetchWindowAsync(int center, int timeoutMs)
+    {
+        int start = Environment.TickCount;
+        while (Environment.TickCount - start < timeoutMs)
+        {
+            int loaded = 0;
+            int from = Math.Max(0, center - 3);
+            int to = Math.Min(_book.Chapters.Count - 1, center + 3);
+            for (int i = from; i <= to; i++)
+            {
+                if (i != center && _book.Chapters[i].IsLoaded) loaded++;
+            }
+            if (loaded >= 4) return;
+            await Task.Delay(150);
         }
     }
 

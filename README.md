@@ -2,11 +2,11 @@
 
 > 把本地 TXT / EPUB，或者七猫、番茄、纵横、自定义书源的小说，塞进一个「看起来就是 Word / Excel / PDF」的原生 Windows 窗口里。
 >
-> 正文按章实时获取，**不下载整本、不缓存小说正文、不写回原文件**；只保存阅读进度、阅读历史和书源配置。
+> 正文按章实时获取，**不下载整本、不写磁盘正文缓存、不写回原文件**；当前章前后各 3 章只在内存里预取，换书/关闭立即清空；只保存阅读进度、阅读历史和书源配置。
 
 **中文** | [English](#english)
 
-**版本 / Version**：`1.26.12.11`
+**版本 / Version**：`1.26.12.11.1`
 
 **下载 / Download**：[DocViewer-win64.zip](https://github.com/ajwkb5159-cloud/DocViewer/releases/latest)（Windows 10 / 11，自包含，解压即用）
 
@@ -42,9 +42,10 @@
 - 输入书名或作者 → 搜索 → 双击结果开始阅读；
 - 也可以切到 **书库** 页签，按榜单/分类浏览：七猫 8 个榜单、番茄分类书库、纵横免费书库和最新更新；
 - 顶部 **阅读历史** 会列出多本书的进度，双击从上次的章节/页码继续；
+- 读到新章节后，程序会在后台按顺序预取前后各 3 章（一次一章，失败静默跳过）；切上一章/下一章通常已经准备好；
 - 进入正文后按 `Ctrl+F` 打开章节目录，双击或回车跳章。
 
-搜索结果的「书名 / 作者 / 字数 / 最新章节」直接使用接口返回字段；正文按章实时请求，接口返回什么就排进当前外壳，不经过下载队列。
+搜索结果的「书名 / 作者 / 字数 / 最新章节」直接使用接口返回字段；正文按章实时请求，预取也只在内存里，不经过下载队列。
 
 > **番茄说明**：番茄网页端从第 10~19 章起只给试读，免费账号登录也拿不到全文。程序内置 `Tools\fqsidecar.exe`，走本机 127.0.0.1 的 App 协议读取免费章节全文；如果该文件缺失或被拦截，会自动回退到网页可见章节。不会绕过付费/会员章节。
 >
@@ -125,7 +126,7 @@ URL 支持占位符：`{keyword}`、`{page}`、`{bookId}`、`{chapterId}`。
 - `%APPDATA%\DocViewer\history.json`：多书阅读历史（书名、作者、章节、页码、总章数、上次阅读时间），Ctrl+L 的「阅读历史」读取这个文件。只存元数据，不存正文。
 - `%APPDATA%\DocViewer\sources.json`：书源配置（含你填的 Cookie 时是明文，注意保管）。
 - `%APPDATA%\DocViewer\sidecar\`：番茄 sidecar 的匿名设备档案，不是小说正文。
-- 程序不写回原文件、不生成正文缓存、没有后台下载任务。
+- 程序不写回原文件、不生成磁盘正文缓存；预取只留在内存里，没有后台下载整本的任务。
 
 ### 已知限制（如实说明）
 
@@ -136,6 +137,7 @@ URL 支持占位符：`{keyword}`、`{page}`、`{bookId}`、`{chapterId}`。
 - 功能区的绝大部分按钮是**装饰性的**（外观、悬停、按下状态都正常，但不会真的改格式）；真正可用的有：打开文件、文件检索、查找（章节目录）、缩放、字号增减、翻页、重新加载本章。
 - 其他功能区标签页（插入 / 视图 / 审阅 等）点下去只会切换选中态，不会切换功能区内容；「帮助」标签会弹出快捷键说明。
 - EPUB 解析是基础实现（按 spine 顺序取正文、从 `title` / `h1` / `h2` 取章节名），极少数排版复杂的 epub 可能分章不理想。
+- 内存预取是“尽力而为”：每次进章最多补前后 3 章，按书源间隔逐章请求；站点限流或付费章会静默跳过，不影响手动加载当前章。
 - 仅支持 Windows 10 / 11。
 
 ### 从源码构建
@@ -188,7 +190,7 @@ DocViewer.exe --library
 - 在线请求直接发往你选择的站点（七猫、番茄、纵横或自定义书源），不经过 DocViewer 的服务器，也没有任何上传逻辑。
 - 番茄 sidecar 只监听 `127.0.0.1`，只与 DocViewer 通信，再直连番茄官方接口。
 - 本地文件只读，不写回、不改名。
-- 阅读历史只记录书名、章节、页码等元数据；正文不落盘。
+- 阅读历史只记录书名、章节、页码等元数据；正文不落盘。前后各 3 章的预取只存在内存里，换书或关闭软件时取消并清空。
 - 如果你在书源设置里填了 Cookie，它会以明文保存在本机 `sources.json`，请自行保管。
 
 ### 免责声明
@@ -204,7 +206,9 @@ DocViewer.exe --library
 
 DocViewer puts local TXT/EPUB novels — or online novels from Qimao, Fanqie, Zongheng and custom sources — inside a native Windows window that **looks like Microsoft Word, Excel or Adobe Acrobat Reader**.
 
-Chapters are fetched on demand. The app **does not download whole books, cache novel text on disk, or modify the original file**. It only stores reading progress, reading history and source settings.
+Chapters are fetched on demand. The app **does not download whole books, write novel text to disk, or modify the original file**. It prefetches the current chapter's 3 previous and 3 next chapters **in memory only**, cancels the queue and clears the text when you switch books or close the app. It only stores reading progress, reading history and source settings.
+
+**Version**: `1.26.12.11.1`
 
 **Download**: [DocViewer-win64.zip](https://github.com/ajwkb5159-cloud/DocViewer/releases/latest) — Windows 10/11, self-contained, unzip and run.
 
@@ -215,6 +219,7 @@ Chapters are fetched on demand. The app **does not download whole books, cache n
 3. To read a local book, drag a `.txt` / `.epub` file into the window, or press `Ctrl+O`.
 4. To read an online book, press `Ctrl+L`, pick a source on the left, search by title/author, then double-click a result.
 5. Use the **书库 (Library)** tab to browse Qimao rankings, Fanqie categories, or Zongheng's free library and latest updates.
+6. After a chapter loads, DocViewer quietly prefetches the 3 previous and 3 next chapters, one request at a time; switching chapters is usually instant.
 
 The window title, taskbar icon and window icon always match the fake document name — never the novel title.
 
@@ -261,7 +266,7 @@ The **帮助 (Help)** button/tab in each shell opens the same help window.
 - `%APPDATA%\DocViewer\history.json` — multi-book reading history (title, author, chapter, page, total chapters, last-read time). Only metadata; no novel text.
 - `%APPDATA%\DocViewer\sources.json` — source configuration. Cookies are stored in plain text locally; keep the file private.
 - `%APPDATA%\DocViewer\sidecar\` — anonymous device profile for the Fanqie sidecar, not novel content.
-- No background downloads, no novel-text cache, original files are read-only.
+- No background book downloads, no novel-text cache on disk; the ±3 chapter prefetch lives in memory only and is cleared on book switch/exit. Original files are read-only.
 
 ### Known limitations
 
@@ -271,6 +276,7 @@ The **帮助 (Help)** button/tab in each shell opens the same help window.
 - Most ribbon buttons are **decorative** (correct hover/pressed visuals, but they do not change formatting). The working controls are: open file, file search, find (table of contents), zoom, font size +/-, page navigation, reload chapter.
 - Non-"开始" ribbon tabs only toggle their selected state; the **帮助** tab opens the help window.
 - EPUB support is basic (spine order; chapter titles from `title` / `h1` / `h2`). Very complex EPUB layouts may split chapters imperfectly.
+- The in-memory prefetch is best-effort: up to 6 neighbour chapters per entry, one request at a time with the source's request interval. Rate limiting or paid chapters are skipped silently; the current chapter can still be loaded manually.
 - Windows 10 / 11 only.
 
 ### Build from source
@@ -305,7 +311,7 @@ DocViewer.exe --library
 - Requests go directly to the site you choose (Qimao, Fanqie, Zongheng or your custom source). There is no DocViewer server and no upload logic.
 - The Fanqie sidecar listens only on `127.0.0.1`, talks only to DocViewer, and connects directly to Fanqie's official endpoints.
 - Local files are opened read-only — never written back or renamed.
-- Reading history stores only metadata (title, chapter, page); novel text is never written to disk.
+- Reading history stores only metadata (title, chapter, page); novel text is never written to disk. The ±3 chapter prefetch exists only in memory; switching books or closing the app cancels it and clears the text.
 - Cookies you enter in source settings are stored in plain text in the local `sources.json`.
 
 ### Disclaimer

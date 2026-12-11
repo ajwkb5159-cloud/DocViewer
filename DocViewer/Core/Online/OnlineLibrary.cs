@@ -182,7 +182,9 @@ public sealed class OnlineLibrary
         }
         finally
         {
-            _inflight.TryRemove(key, out _);
+            // 只移除自己创建的那个任务；前台/预取交替时不要误删同一章的新请求
+            ((ICollection<KeyValuePair<string, Task<OnlineChapterResult>>>)_inflight)
+                .Remove(new KeyValuePair<string, Task<OnlineChapterResult>>(key, task));
         }
     }
 

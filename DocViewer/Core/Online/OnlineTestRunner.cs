@@ -74,6 +74,17 @@ public static class OnlineTestRunner
         }
 
         Line("");
+        Line("== 章节预取 ==");
+        try
+        {
+            await TestPrefetchAsync(Line, Fail);
+        }
+        catch (Exception ex)
+        {
+            Fail("章节预取异常：" + ex);
+        }
+
+        Line("");
         Line("== 自定义书源 ==");
         try
         {
@@ -297,6 +308,50 @@ public static class OnlineTestRunner
             if (pua > 0) fail("纵横正文含 PUA 字符");
         }
 
+        // 联网预取烟测：进入第 1 章，后台按顺序缓存后 3 章
+        if (chapters.Count >= 4)
+        {
+            try
+            {
+                var prefetchBook = new Book
+                {
+                    SourceId = "zongheng",
+                    RemoteId = book.BookId,
+                    Name = book.Name
+                };
+                foreach (var item in chapters)
+                {
+                    prefetchBook.Chapters.Add(new Chapter
+                    {
+                        Title = item.Title,
+                        RemoteId = item.Id,
+                        WordCount = item.WordCount,
+                        IsVip = item.IsVip,
+                        IsLoaded = false
+                    });
+                }
+
+                using var prefetch = new ChapterPrefetcher(prefetchBook,
+                    (b, index, ct) => OnlineLibrary.Instance.FetchChapterAsync(b, index, ct), 600);
+                prefetch.UpdateWindow(0);
+                await WaitUntilAsync(() => prefetchBook.Chapters[1].IsLoaded &&
+                                           prefetchBook.Chapters[2].IsLoaded &&
+                                           prefetchBook.Chapters[3].IsLoaded, 30000);
+                int prefetched = prefetchBook.Chapters.Skip(1).Take(3).Count(c => c.IsLoaded);
+                line($"预取烟测：第 1 章后 3 章已缓存 {prefetched}/3");
+                if (prefetched < 2) fail("纵横预取烟测缓存章节不足 2 章");
+
+                prefetch.Dispose();
+                ChapterPrefetcher.ClearLoadedChapters(prefetchBook);
+                if (prefetchBook.Chapters.Any(c => c.IsLoaded || c.Paragraphs.Count > 0))
+                    fail("纵横预取清空失败");
+            }
+            catch (Exception ex)
+            {
+                fail("纵横预取烟测异常：" + ex.Message);
+            }
+        }
+
         var vip = chapters.FirstOrDefault(c => c.IsVip);
         if (vip == null)
         {
@@ -447,6 +502,190 @@ public static class OnlineTestRunner
                 if (rankBooks.Count == 0) fail("番茄榜单兜底为空");
             }
         }
+    }
+
+    private static async Task TestPrefetchAsync(Action<string> line, Action<string> fail)
+    {
+        var book = MakePrefetchBook(12);
+        book.Chapters[4].Paragraphs = new List<Paragraph>
+        {
+            new() { Text = "第5章 已缓存", IsHeading = true }
+        };
+        book.Chapters[4].IsLoaded = true;
+
+        var calls = new List<int>();
+        int concurrent = 0;
+        int maxConcurrent = 0;
+        var fetch = new Func<Book, int, CancellationToken, Task<OnlineChapterResult>>(async (b, index, ct) =>
+        {
+            calls.Add(index);
+            int now = Interlocked.Increment(ref concurrent);
+            maxConcurrent = Math.Max(maxConcurrent, now);
+            try
+            {
+                await Task.Delay(10, ct);
+                return OnlineChapterResult.Success(new List<Paragraph>
+                {
+                    new() { Text = $"第{index + 1}章 预取正文", IsHeading = true }
+                });
+            }
+            finally
+            {
+                Interlocked.Decrement(ref concurrent);
+            }
+        });
+
+        using (var prefetch = new ChapterPrefetcher(book, fetch, 5))
+        {
+            prefetch.UpdateWindow(4);
+            if (!await WaitUntilAsync(() => book.Chapters.Count(c => c.IsLoaded) >= 7, 5000))
+            {
+                fail($"预取未在 5 秒内补齐：已缓存 {book.Chapters.Count(c => c.IsLoaded)}/7");
+                return;
+            }
+
+            if (maxConcurrent != 1) fail($"预取并发数 {maxConcurrent}，预期 1");
+            int[] expected = { 5, 3, 6, 2, 7, 1 };
+            if (!calls.SequenceEqual(expected))
+                fail($"预取顺序不正确：{string.Join(",", calls)}");
+
+            int before = calls.Count;
+            prefetch.UpdateWindow(4);
+            await Task.Delay(120);
+            if (calls.Count != before)
+                fail("已缓存章节被重复预取");
+
+            prefetch.UpdateWindow(9);
+            if (!await WaitUntilAsync(
+                    () => book.Chapters[8].IsLoaded && book.Chapters[10].IsLoaded && book.Chapters[11].IsLoaded,
+                    5000))
+            {
+                fail("切换章节后没有补齐新窗口");
+                return;
+            }
+            if (book.Chapters[9].IsLoaded) fail("当前章不应被预取");
+            var afterShift = calls.Skip(before).ToArray();
+            int[] expectedShift = { 10, 8, 11 };
+            if (!afterShift.SequenceEqual(expectedShift))
+                fail($"新窗口预取顺序不正确：{string.Join(",", afterShift)}");
+
+            line($"前后 3 章缓存：{string.Join(",", calls.Take(before))}；新窗口：{string.Join(",", afterShift)}");
+        }
+
+        ChapterPrefetcher.ClearLoadedChapters(book);
+        if (book.Chapters.Any(c => c.IsLoaded || c.Paragraphs.Count > 0 ||
+                                   c.LoadError.Length > 0 || c.IsUnavailable))
+            fail("清空缓存不彻底");
+        else
+            line("清空缓存：OK");
+
+        // 前台优先：Pause 取消后的预取不能提交半截结果，Resume 后继续
+        var slowBook = MakePrefetchBook(10);
+        slowBook.Chapters[5].IsLoaded = true;
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowFetch = new Func<Book, int, CancellationToken, Task<OnlineChapterResult>>(async (b, index, ct) =>
+        {
+            started.TrySetResult(true);
+            await Task.Delay(5000, ct);
+            return OnlineChapterResult.Success(new List<Paragraph> { new() { Text = "慢章" } });
+        });
+
+        using (var slow = new ChapterPrefetcher(slowBook, slowFetch, 0))
+        {
+            slow.UpdateWindow(5);
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+                fail("慢预取没有启动");
+                return;
+            }
+
+            long pauseStart = Environment.TickCount64;
+            await slow.PauseAsync();
+            long pauseMs = Environment.TickCount64 - pauseStart;
+            if (pauseMs > 2000) fail($"预取暂停耗时 {pauseMs}ms");
+            if (slowBook.Chapters.Any(c => c.IsLoaded && c != slowBook.Chapters[5]))
+                fail("取消后的预取仍然提交了正文");
+
+            slow.Resume();
+            if (!await WaitUntilAsync(
+                    () => slowBook.Chapters.Any(c => c.IsLoaded && c != slowBook.Chapters[5]), 8000))
+                fail("恢复后预取没有继续");
+            else
+                line($"前台优先：暂停 {pauseMs}ms 后恢复预取");
+        }
+
+        // Dispose 后不再发请求，也不提交结果
+        var disposeBook = MakePrefetchBook(8);
+        disposeBook.Chapters[4].IsLoaded = true;
+        int disposeCalls = 0;
+        var disposeFetch = new Func<Book, int, CancellationToken, Task<OnlineChapterResult>>(async (b, index, ct) =>
+        {
+            Interlocked.Increment(ref disposeCalls);
+            await Task.Delay(5000, ct);
+            return OnlineChapterResult.Success(new List<Paragraph> { new() { Text = "慢章" } });
+        });
+        var disposable = new ChapterPrefetcher(disposeBook, disposeFetch, 0);
+        disposable.UpdateWindow(4);
+        if (await WaitUntilAsync(() => disposeCalls > 0, 2000))
+        {
+            disposable.Dispose();
+            int afterDispose = disposeCalls;
+            await Task.Delay(300);
+            if (disposeCalls != afterDispose) fail("Dispose 后仍在发预取请求");
+            if (disposeBook.Chapters.Any(c => c.IsLoaded && c != disposeBook.Chapters[4]))
+                fail("Dispose 后仍提交了预取正文");
+            else
+                line("Dispose 取消：OK");
+            try
+            {
+                await disposable.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException)
+            {
+                fail("Dispose 后工作循环未退出");
+            }
+        }
+        else
+        {
+            disposable.Dispose();
+            fail("Dispose 测试的预取没有启动");
+        }
+    }
+
+    private static Book MakePrefetchBook(int count)
+    {
+        var book = new Book
+        {
+            SourceId = "prefetch-test",
+            RemoteId = "1",
+            Name = "预取测试"
+        };
+        for (int i = 0; i < count; i++)
+        {
+            book.Chapters.Add(new Chapter
+            {
+                Title = $"第{i + 1}章",
+                RemoteId = "c" + (i + 1),
+                IsLoaded = false
+            });
+        }
+        book.Recount();
+        return book;
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+    {
+        long start = Environment.TickCount64;
+        while (!condition())
+        {
+            if (Environment.TickCount64 - start >= timeoutMs) return false;
+            await Task.Delay(25);
+        }
+        return true;
     }
 
     private static void TestHistoryStore(Action<string> line, Action<string> fail)
