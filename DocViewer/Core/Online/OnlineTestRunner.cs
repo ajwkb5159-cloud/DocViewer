@@ -359,30 +359,7 @@ public static class OnlineTestRunner
         }
         else
         {
-            bool refused = false;
-            var vipChapters = chapters.Where(c => c.IsVip).Take(6).ToList();
-            foreach (var item in vipChapters)
-            {
-                try
-                {
-                    using var vipCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-                    string text = await source.GetChapterTextAsync(book.BookId, item, vipCts.Token);
-                    line($"目录标记收费的章 #{item.Index} 实际可读 {text.Length} 字（data-prescription=0）");
-                }
-                catch (Exception ex) when (ex.Message.Contains("付费", StringComparison.Ordinal) ||
-                                           ex.Message.Contains("订阅", StringComparison.Ordinal))
-                {
-                    line($"付费章 #{item.Index} 已拒绝：{Preview(ex.Message)}");
-                    refused = true;
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    line($"付费章 #{item.Index} 请求失败：{Preview(ex.Message)}");
-                }
-            }
-            if (!refused)
-                line("当前书未触发付费墙（data-prescription 均为 0），跳过在线付费检测");
+            line("跳过实际收费章请求，使用本地试读样本验证");
         }
 
         // 用固定 HTML 验证 data-prescription 判断，避免依赖某一本书是否真的上了付费墙
@@ -392,7 +369,7 @@ public static class OnlineTestRunner
                 "<div class=\"content\" data-prescription=\"1\">试读内容</div>");
             fail("纵横 data-prescription=1 未被识别");
         }
-        catch (Exception ex) when (ex.Message.Contains("付费", StringComparison.Ordinal))
+        catch (ChapterAccessException ex) when (ex.Status == ChapterAccess.Trial)
         {
             line("data-prescription=1 识别：OK");
         }
@@ -504,7 +481,7 @@ public static class OnlineTestRunner
         }
     }
 
-    private static async Task TestPrefetchAsync(Action<string> line, Action<string> fail)
+    internal static async Task TestPrefetchAsync(Action<string> line, Action<string> fail)
     {
         var book = MakePrefetchBook(12);
         book.Chapters[4].Paragraphs = new List<Paragraph>
@@ -545,7 +522,7 @@ public static class OnlineTestRunner
             }
 
             if (maxConcurrent != 1) fail($"预取并发数 {maxConcurrent}，预期 1");
-            int[] expected = { 5, 3, 6, 2, 7, 1 };
+            int[] expected = { 5, 3, 6, 7, 2, 1 };
             if (!calls.SequenceEqual(expected))
                 fail($"预取顺序不正确：{string.Join(",", calls)}");
 
@@ -754,7 +731,7 @@ public static class OnlineTestRunner
         line("删除历史：OK");
     }
 
-    private static async Task TestCustomAsync(Action<string> line, Action<string> fail)
+    internal static async Task TestCustomAsync(Action<string> line, Action<string> fail)
     {
         int port = Random.Shared.Next(31000, 39000);
         var listener = new HttpListener();

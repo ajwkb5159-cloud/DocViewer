@@ -409,17 +409,7 @@
                         <DropShadowEffect BlurRadius="9" ShadowDepth="1" Direction="270" Opacity="0.20" Color="#000000" />
                     </Border.Effect>
                     <Grid>
-                        <ItemsControl x:Name="LinesHost" VerticalAlignment="Top" IsHitTestVisible="False">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Text}" FontFamily="{Binding FontFamily}"
-                                               FontSize="{Binding FontSize}" FontWeight="{Binding FontWeight}"
-                                               Foreground="{Binding Foreground}" LineHeight="{Binding LineHeight}"
-                                               LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap"
-                                               Margin="{Binding Margin}" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <StackPanel x:Name="LinesHost" VerticalAlignment="Top" IsHitTestVisible="False" />
                         <TextBlock x:Name="HeaderLeft" VerticalAlignment="Top" HorizontalAlignment="Left"
                                    FontSize="12" Foreground="#8C8C8C" />
                         <TextBlock x:Name="HeaderRight" VerticalAlignment="Top" HorizontalAlignment="Right"

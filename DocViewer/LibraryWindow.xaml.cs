@@ -327,7 +327,7 @@ public partial class LibraryWindow : Window
 
         try
         {
-            StatusText.Text = "正在加载书库栏目…";
+            StatusText.Text = PageStatus.LoadingDots;
             string sourceId = _source.Definition.Id;
             var sections = await GetSectionsCachedAsync(sourceId, CancellationToken.None);
             if (_source == null || _source.Definition.Id != sourceId || _mode != Mode.Shelf) return;
@@ -388,7 +388,7 @@ public partial class LibraryWindow : Window
 
         try
         {
-            StatusText.Text = $"正在加载「{section.Name}」…";
+            StatusText.Text = PageStatus.LoadingDots;
             var books = await OnlineLibrary.Instance.GetSectionBooksAsync(sourceId,
                 sectionId, page, _loadCts.Token);
 

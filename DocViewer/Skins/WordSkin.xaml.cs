@@ -77,21 +77,10 @@ public partial class WordSkin : UserControl, IBookSkin
 
         LinesHost.Margin = new Thickness(MarginX * _zoom, MarginY * _zoom, MarginX * _zoom, MarginY * _zoom);
 
+        PageText.Render(LinesHost, lines, status, _headingBrush, _bodyBrush);
         if (status.IsLoading)
         {
-            LinesHost.ItemsSource = new List<LineVM>
-            {
-                new()
-                {
-                    Text = string.IsNullOrWhiteSpace(status.LoadingText) ? "正在加载文档…" : status.LoadingText,
-                    FontSize = 15 * _zoom,
-                    LineHeight = 28 * _zoom,
-                    FontFamily = new FontFamily("微软雅黑"),
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80)),
-                    Margin = new Thickness(0, 160 * _zoom, 0, 0)
-                }
-            };
-            PageStatusText.Text = status.IsError ? "加载失败" : "正在加载…";
+            PageStatusText.Text = status.IsError ? "加载失败" : PageStatus.LoadingDots;
             WordCountText.Text = $"{status.Words:N0} 个字";
             PageNumberText.Text = "";
             _syncSlider = true;
@@ -101,22 +90,6 @@ public partial class WordSkin : UserControl, IBookSkin
             RedrawRuler();
             return;
         }
-
-        var vms = new List<LineVM>(lines.Count);
-        foreach (var line in lines)
-        {
-            vms.Add(new LineVM
-            {
-                Text = line.Text,
-                FontSize = line.FontSize * _zoom,
-                LineHeight = line.LineHeight * _zoom,
-                FontFamily = new FontFamily(line.FontFamily),
-                FontWeight = line.Bold ? FontWeights.Bold : FontWeights.Normal,
-                Foreground = line.IsHeading ? _headingBrush : _bodyBrush,
-                Margin = new Thickness(0, line.MarginTop * _zoom, 0, 0)
-            });
-        }
-        LinesHost.ItemsSource = vms;
 
         PageStatusText.Text = $"第 {status.Page} 页，共 {status.Total} 页";
         WordCountText.Text = $"{status.Words:N0} 个字";
@@ -129,10 +102,14 @@ public partial class WordSkin : UserControl, IBookSkin
         RedrawRuler();
     }
 
+    private (double Width, double Zoom) _rulerLayout;
+
     private void RedrawRuler()
     {
-        RulerCanvas.Children.Clear();
         double width = RulerCanvas.ActualWidth;
+        if (_rulerLayout == (width, _zoom)) return;
+        _rulerLayout = (width, _zoom);
+        RulerCanvas.Children.Clear();
         if (width < 40) return;
 
         double pageWidth = PageW * _zoom;

@@ -9,6 +9,7 @@ public sealed class AppState
     public int Chapter { get; set; }
     public int Page { get; set; }
     public string Skin { get; set; } = "word";
+    public double FontScale { get; set; } = 1.0;
     public double Zoom { get; set; } = 1.0;
     public bool AutoZoom { get; set; } = true;
     public bool Topmost { get; set; }
@@ -35,6 +36,8 @@ public sealed class AppState
         }
         return new AppState();
     }
+
+    internal AppState Snapshot() => (AppState)MemberwiseClone();
 
     public void Save()
     {

@@ -7,8 +7,9 @@ namespace DocViewer.Core.Online;
 /// 番茄小说。搜索/目录走官网接口；正文优先本机 fqsidecar（App 协议，能读全书），
 /// 回退网页 SSR + PUA 字体映射（未登录只能读前若干章）。
 /// </summary>
-public sealed class FanqieSource : IOnlineSource, IDiscoverSource
+public sealed class FanqieSource : IOnlineSource, IDiscoverSource, ISessionChapterSource
 {
+    private static readonly TimeSpan LegTimeout = TimeSpan.FromSeconds(20);
     private const string BaseUrl = "https://fanqienovel.com";
     private static readonly Regex UndefinedValue = new(@":\s*undefined", RegexOptions.Compiled);
 
@@ -47,8 +48,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
         string url = "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/" +
                      "?aid=1967&q=" + HttpSourceClient.UrlEncode(keyword) +
                      "&offset=" + Math.Max(0, page - 1) * 10;
-        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+            deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         var books = JsonPath.Select(doc.RootElement, "data.ret_data");
         var result = new List<OnlineBookInfo>();
@@ -83,8 +84,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
                      "&query_type=0" +
                      "&query_word=" + HttpSourceClient.UrlEncode(keyword);
 
-        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+            deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         var root = doc.RootElement;
 
@@ -119,8 +120,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
         try
         {
             string url = BaseUrl + "/page/" + HttpSourceClient.UrlEncode(bookId);
-            string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-                .ConfigureAwait(false);
+            string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+                deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
 
             string stateJson = ContentParser.ExtractJsonObject(html, "window.__INITIAL_STATE__") ?? "";
             if (stateJson.Length > 0)
@@ -173,8 +174,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
         try
         {
             string url = "https://novel.snssdk.com/api/novel/channel/homepage/new_category/page/data/v1/?aid=13";
-            string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-                .ConfigureAwait(false);
+            string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+                deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
             using var doc = HttpSourceClient.ParseJson(text);
             AddCategories(doc.RootElement, "data.boy_category", "male", sections, max: 12);
             AddCategories(doc.RootElement, "data.girl_category", "female", sections, max: 12);
@@ -259,8 +260,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
                      "&offset=" + offset + "&limit=20&category_id=" + HttpSourceClient.UrlEncode(categoryId) +
                      (publish ? "&genre_type=160" : "&gender=" + gender);
 
-        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+            deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
 
         var list = JsonPath.Select(doc.RootElement, "data.data");
@@ -282,8 +283,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
                      "?aid=13&limit=50&offset=" + offset +
                      "&side_type=" + HttpSourceClient.UrlEncode(side) +
                      "&type=" + HttpSourceClient.UrlEncode(type);
-        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+            deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
 
         var list = JsonPath.Select(doc.RootElement, "data.result");
@@ -335,8 +336,8 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
     {
         string url = BaseUrl + "/api/reader/directory/detail?bookId=" +
                      HttpSourceClient.UrlEncode(bookId);
-        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(), BaseUrl + "/", ct,
+            deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         var root = doc.RootElement;
 
@@ -392,44 +393,96 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
 
     public async Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
     {
+        // Directory isChapterLock marks web-only chapters; the anonymous sidecar may still return
+        // complete free text. Free chapters use the lighter web page first to avoid starting sidecar.
+        if (_definition.UseSidecar && chapter.IsVip)
+            return await SidecarThenWebAsync(bookId, chapter, ct).ConfigureAwait(false);
+        return await WebThenSidecarAsync(bookId, chapter, ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter, ReaderSession session,
+        CancellationToken ct)
+    {
+        // Member sessions stay on the official web page. Never hand credentials to the sidecar.
+        return await GetChapterFromWebAsync(bookId, chapter, ct, session).ConfigureAwait(false);
+    }
+
+    private async Task<string> SidecarThenWebAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
+    {
         string sidecarError = "";
-        if (_definition.UseSidecar)
+        try
         {
-            try
-            {
-                string text = await SidecarClient.Instance.GetChapterTextAsync(chapter.Id, ct)
-                    .ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(text)) return text;
-            }
-            catch (Exception ex)
-            {
-                sidecarError = ex.Message;
-            }
+            string text = await FetchSidecarAsync(chapter, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(text)) return text;
+        }
+        catch (Exception ex) when (ex is not (ChapterAccessException or OperationCanceledException))
+        {
+            sidecarError = ex.Message;
         }
 
         try
         {
             return await GetChapterFromWebAsync(bookId, chapter, ct).ConfigureAwait(false);
         }
-        catch (Exception webError)
+        catch (Exception webError) when (webError is not (ChapterAccessException or OperationCanceledException))
         {
             string sidecarDetail = sidecarError.Length > 0
                 ? "（sidecar：" + Short(sidecarError) + "）"
                 : "";
-            string message = chapter.IsVip
-                ? "本章为番茄锁定/付费章节，网页端只给试读。请启用 Tools\\fqsidecar.exe，或在书源设置中填写有权限的 Cookie。" +
-                  sidecarDetail
-                : "番茄正文获取失败：" + Short(webError.Message) + sidecarDetail;
-            throw new InvalidOperationException(message);
+            throw new InvalidOperationException("番茄正文获取失败：" + Short(webError.Message) + sidecarDetail);
         }
     }
 
-    private async Task<string> GetChapterFromWebAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
+    private async Task<string> WebThenSidecarAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
+    {
+        ChapterAccessException? webAccess = null;
+        string webError = "";
+        try
+        {
+            return await GetChapterFromWebAsync(bookId, chapter, ct).ConfigureAwait(false);
+        }
+        catch (ChapterAccessException ex)
+        {
+            webAccess = ex;
+            if (!_definition.UseSidecar) throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            webError = ex.Message;
+            if (!_definition.UseSidecar) throw;
+        }
+
+        string sidecarError = "";
+        try
+        {
+            string text = await FetchSidecarAsync(chapter, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(text)) return text;
+            sidecarError = "正文为空";
+        }
+        catch (Exception ex) when (ex is not (ChapterAccessException or OperationCanceledException))
+        {
+            sidecarError = ex.Message;
+        }
+
+        if (webAccess != null) throw webAccess;
+        string detail = sidecarError.Length > 0 ? "（sidecar：" + Short(sidecarError) + "）" : "";
+        throw new InvalidOperationException("番茄正文获取失败：" + Short(webError) + detail);
+    }
+
+    private static async Task<string> FetchSidecarAsync(OnlineChapterInfo chapter, CancellationToken ct)
+    {
+        string text = await SidecarClient.Instance.GetChapterTextAsync(chapter.Id, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("sidecar 返回的正文为空");
+        return text;
+    }
+
+    private async Task<string> GetChapterFromWebAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct,
+        ReaderSession? session = null)
     {
         string url = BaseUrl + "/reader/" + HttpSourceClient.UrlEncode(chapter.Id);
         string referer = BaseUrl + "/page/" + HttpSourceClient.UrlEncode(bookId);
-        string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(), referer, ct)
-            .ConfigureAwait(false);
+        string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(), referer, ct,
+            deadline: LegTimeout, maxAttempts: 2, session: session).ConfigureAwait(false);
 
         string stateJson = ContentParser.ExtractJsonObject(html, "window.__INITIAL_STATE__") ?? "";
         if (stateJson.Length == 0)
@@ -448,17 +501,13 @@ public sealed class FanqieSource : IOnlineSource, IDiscoverSource
         int words = ParseInt(JsonPath.GetFirstString(data, "chapterWordNumber", "wordNumber"));
 
         string plain = FanqieFont.DecodeContent(ContentParser.HtmlToText(content));
+        if (JsonPath.GetBool(data, "isPreview") || (session == null && locked))
+            throw new ChapterAccessException(ChapterAccess.Trial);
         if (string.IsNullOrWhiteSpace(plain))
-            throw new InvalidOperationException("番茄阅读页正文为空");
-
-        if (locked && words > 0 && plain.Length < words * 0.6)
-        {
-            throw new InvalidOperationException(
-                "番茄网页端只返回了试读片段（第 10 章后需要 App 或 SVIP 权限），请启用 sidecar 或填写 Cookie");
-        }
-
+            throw new ChapterAccessException(ChapterAccess.Incomplete);
         if (FanqieFont.HasPrivateUse(plain))
-            plain += "\n\n（番茄字体映射可能已更新，部分文字尚未还原）";
+            throw new ChapterAccessException(ChapterAccess.Incomplete);
+        ChapterChecks.Verify(plain, words);
 
         return plain;
     }

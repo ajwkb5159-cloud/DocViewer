@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Media;
 
@@ -15,12 +16,35 @@ public static class Paginator
 
     public static List<List<PageLine>> Paginate(IReadOnlyList<Paragraph> paragraphs, PaginateConfig cfg)
     {
-        return cfg.RowsMode ? PaginateRows(paragraphs, cfg) : PaginateLines(paragraphs, cfg);
+        var pages = new List<List<PageLine>>();
+        foreach (var _ in Steps(paragraphs, cfg, pages)) { }
+        return pages;
     }
 
-    private static List<List<PageLine>> PaginateRows(IReadOnlyList<Paragraph> paragraphs, PaginateConfig cfg)
+    // WPF text measurement stays on its owning dispatcher. Yield between small batches,
+    // including individual wrapped lines of a very long paragraph.
+    public static async Task<List<List<PageLine>>> PaginateAsync(IReadOnlyList<Paragraph> paragraphs,
+        PaginateConfig cfg, CancellationToken ct)
     {
         var pages = new List<List<PageLine>>();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var _ in Steps(paragraphs, cfg, pages))
+        {
+            if (timer.ElapsedMilliseconds < 4) continue;
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            ct.ThrowIfCancellationRequested();
+            timer.Restart();
+        }
+        return pages;
+    }
+
+    private static IEnumerable<int> Steps(IReadOnlyList<Paragraph> paragraphs,
+        PaginateConfig cfg, List<List<PageLine>> pages) =>
+        cfg.RowsMode ? PaginateRows(paragraphs, cfg, pages) : PaginateLines(paragraphs, cfg, pages);
+
+    private static IEnumerable<int> PaginateRows(IReadOnlyList<Paragraph> paragraphs, PaginateConfig cfg,
+        List<List<PageLine>> pages)
+    {
         var page = new List<PageLine>();
         double used = 0;
         double limit = Math.Max(1, cfg.Height);
@@ -29,9 +53,11 @@ public static class Paginator
         {
             if (string.IsNullOrWhiteSpace(p.Text)) continue;
 
-            foreach (string chunk in SplitOversized(p.Text, p.IsHeading, cfg, limit))
+            // The first oversized paragraph should start below the heading, not on an empty next page.
+            double available = page.Count == 1 && page[0].IsHeading && !p.IsHeading
+                && limit - used >= cfg.BodyLine + 5 ? limit - used : limit;
+            foreach (var (chunk, height) in SplitOversized(p.Text, p.IsHeading, cfg, limit, available))
             {
-                double height = MeasureRowHeight(chunk, p.IsHeading, cfg);
                 if (page.Count > 0 && used + height > limit + 0.5)
                 {
                     pages.Add(page);
@@ -50,12 +76,12 @@ public static class Paginator
                     RowHeight = height
                 });
                 used += height;
+                yield return 0;
             }
         }
 
         if (page.Count > 0) pages.Add(page);
         if (pages.Count == 0) pages.Add(new List<PageLine>());
-        return pages;
     }
 
     private static double MeasureRowHeight(string text, bool heading, PaginateConfig cfg)
@@ -69,11 +95,13 @@ public static class Paginator
     /// Excel 里一段文字如果高过整页，按能放下的最大前缀拆成多行，续段加“（续）”。
     /// 不拆的话超长段落会被行高裁掉。
     /// </summary>
-    private static IEnumerable<string> SplitOversized(string text, bool heading, PaginateConfig cfg, double limit)
+    private static IEnumerable<(string Text, double Height)> SplitOversized(string text, bool heading,
+        PaginateConfig cfg, double limit, double available)
     {
-        if (MeasureRowHeight(text, heading, cfg) <= limit)
+        double measured = MeasureRowHeight(text, heading, cfg);
+        if (measured <= available)
         {
-            yield return text;
+            yield return (text, measured);
             yield break;
         }
 
@@ -83,9 +111,11 @@ public static class Paginator
         {
             string prefixText = first ? "" : "（续）";
             string full = prefixText + remaining;
-            if (MeasureRowHeight(full, heading, cfg) <= limit || remaining.Length == 1)
+            double fullHeight = first ? measured : MeasureRowHeight(full, heading, cfg);
+            double capacity = first ? available : limit;
+            if (fullHeight <= capacity || remaining.Length == 1)
             {
-                yield return full;
+                yield return (full, fullHeight);
                 yield break;
             }
 
@@ -94,7 +124,7 @@ public static class Paginator
             {
                 int mid = (lo + hi) / 2;
                 string candidate = prefixText + remaining[..mid];
-                if (MeasureRowHeight(candidate, heading, cfg) <= limit)
+                if (MeasureRowHeight(candidate, heading, cfg) <= capacity)
                 {
                     best = mid;
                     lo = mid + 1;
@@ -105,13 +135,14 @@ public static class Paginator
                 }
             }
 
-            yield return prefixText + remaining[..best];
+            var chunk = prefixText + remaining[..best];
+            yield return (chunk, MeasureRowHeight(chunk, heading, cfg));
             remaining = remaining[best..];
             first = false;
         }
     }
 
-    private static List<List<PageLine>> PaginateLines(IReadOnlyList<Paragraph> paragraphs, PaginateConfig cfg)
+    private static IEnumerable<int> PaginateLines(IReadOnlyList<Paragraph> paragraphs, PaginateConfig cfg, List<List<PageLine>> pages)
     {
         var lines = new List<PageLine>();
         double pendingTop = 0;
@@ -140,13 +171,14 @@ public static class Paginator
             string text = heading ? p.Text : "　　" + p.Text;
             var wrapped = WrapText(text, cfg.Width, family, size, heading);
 
-            for (int i = 0; i < wrapped.Count; i++)
+            int i = 0;
+            foreach (var part in wrapped)
             {
                 double marginTop = i == 0 ? pendingTop + (heading ? cfg.HeadSpaceBefore : 0) : 0;
                 pendingTop = 0;
                 lines.Add(new PageLine
                 {
-                    Text = wrapped[i],
+                    Text = part,
                     IsHeading = heading,
                     FontFamily = family,
                     FontSize = size,
@@ -154,12 +186,13 @@ public static class Paginator
                     Bold = heading,
                     MarginTop = marginTop
                 });
+                i++;
+                yield return 0;
             }
 
             if (heading) pendingTop = cfg.HeadSpaceAfter;
         }
 
-        var pages = new List<List<PageLine>>();
         var page = new List<PageLine>();
         double used = 0;
 
@@ -180,16 +213,14 @@ public static class Paginator
 
         if (page.Count > 0) pages.Add(page);
         if (pages.Count == 0) pages.Add(new List<PageLine>());
-        return pages;
     }
 
-    private static List<string> WrapText(string text, double maxWidth, string family, double size, bool bold)
+    private static IEnumerable<string> WrapText(string text, double maxWidth, string family, double size, bool bold)
     {
-        var result = new List<string>();
         if (text.Length == 0)
         {
-            result.Add("");
-            return result;
+            yield return "";
+            yield break;
         }
 
         var typeface = new Typeface(new FontFamily(family), FontStyles.Normal,
@@ -206,13 +237,16 @@ public static class Paginator
         string remaining = text;
         while (remaining.Length > 0)
         {
-            if (Measure(remaining) <= maxWidth)
+            int bound = Math.Min(remaining.Length, 128);
+            while (bound < remaining.Length && Measure(remaining[..bound]) <= maxWidth)
+                bound = Math.Min(remaining.Length, bound * 2);
+            if (bound == remaining.Length && Measure(remaining) <= maxWidth)
             {
-                result.Add(remaining.TrimEnd());
+                yield return remaining.TrimEnd();
                 break;
             }
 
-            int lo = 1, hi = remaining.Length - 1, best = 1;
+            int lo = 1, hi = bound - 1, best = 1;
             while (lo <= hi)
             {
                 int mid = (lo + hi) / 2;
@@ -240,16 +274,13 @@ public static class Paginator
             }
             if (best < 1) best = 1;
 
-            result.Add(remaining[..best].TrimEnd());
+            yield return remaining[..best].TrimEnd();
             remaining = remaining[best..];
 
             int lead = 0;
             while (lead < remaining.Length && (remaining[lead] == ' ' || remaining[lead] == '\u3000')) lead++;
             remaining = remaining[lead..];
         }
-
-        if (result.Count == 0) result.Add("");
-        return result;
     }
 
     private static bool IsLatin(char c) => c < 128 && char.IsLetterOrDigit(c);

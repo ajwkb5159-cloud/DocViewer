@@ -41,12 +41,20 @@ public partial class SourceEditorWindow : Window
 
     private readonly ObservableCollection<Field> _fields = new();
     private SourceDefinition _current = new();
+    private readonly CancellationTokenSource _lifetime = new();
 
     public SourceEditorWindow()
     {
         InitializeComponent();
         FieldGrid.ItemsSource = _fields;
         Loaded += (_, _) => LoadSources();
+        OnlineLibrary.Instance.Accounts.Changed += RefreshAccount;
+        Closed += (_, _) =>
+        {
+            OnlineLibrary.Instance.Accounts.Changed -= RefreshAccount;
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+        };
     }
 
     private void LoadSources(string? selectId = null)
@@ -74,9 +82,55 @@ public partial class SourceEditorWindow : Window
         _current = item.Definition.Clone();
         FormTitle.Text = _current.Name;
         FormHint.Text = _current.IsBuiltin
-            ? "内置接口固定，只能调整启用 / Cookie / 请求间隔"
+            ? "公开章节可直接阅读，会员权限按书源单独确认"
             : "URL 支持 {keyword} {page} {bookId} {chapterId} 占位符";
         BuildFields(_current);
+        RefreshAccount(_current.Id);
+    }
+
+    private void RefreshAccount(string id)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(() => RefreshAccount(id)); return; }
+        if (_current.Id != id || _lifetime.IsCancellationRequested) return;
+        AccountPanel.Visibility = _current.IsBuiltin ? Visibility.Visible : Visibility.Collapsed;
+        var provider = OnlineLibrary.Instance.Accounts.Find(id);
+        var state = provider?.State ?? LoginState.Pending;
+        LoginLabel.Text = state switch
+        {
+            LoginState.SignedIn => "已登录",
+            LoginState.Expired => "登录已失效",
+            LoginState.SignedOut => "未登录",
+            _ => "登录待接入"
+        };
+        bool full = provider?.SupportsFullText == true && state != LoginState.Pending;
+        FullTextLabel.Text = full ? "会员全文 · 按章确认" : "会员全文 · 待接入";
+        AccountNote.Text = state == LoginState.Pending
+            ? $"{_current.Name}尚未确认支持本应用登录。可阅读公开的完整章节，遇到试读时保留进度。"
+            : full ? "仅阅读已获授权的完整章节，不会自动购买或订阅。" : "登录状态与章节阅读权限分别确认。";
+        LoginButton.Content = state == LoginState.SignedIn ? "退出登录" :
+            state == LoginState.Expired ? "重新登录" : "登录";
+        LoginButton.IsEnabled = state != LoginState.Pending && _current.Enabled;
+        LoginButton.ToolTip = AccountNote.Text;
+    }
+
+    private async void OnAccountAction(object sender, RoutedEventArgs e)
+    {
+        var provider = OnlineLibrary.Instance.Accounts.Find(_current.Id);
+        if (provider == null || provider.State == LoginState.Pending || !_current.Enabled) return;
+        LoginButton.IsEnabled = false;
+        SourceList.IsEnabled = false;
+        try
+        {
+            if (provider.State == LoginState.SignedIn) await provider.LogoutAsync(_lifetime.Token);
+            else await provider.LoginAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { AppendLog("账号操作未完成，请稍后重试。"); }
+        finally
+        {
+            SourceList.IsEnabled = true;
+            RefreshAccount(_current.Id);
+        }
     }
 
     private void BuildFields(SourceDefinition def)
@@ -86,7 +140,6 @@ public partial class SourceEditorWindow : Window
         if (def.IsBuiltin)
         {
             Add("enabled", "启用（true/false）", def.Enabled ? "true" : "false");
-            Add("cookie", "Cookie（可选）", def.Cookie, multiline: true);
             Add("interval", "请求间隔（毫秒）", def.RequestIntervalMs.ToString());
             if (def.Id.Equals("fanqie", StringComparison.OrdinalIgnoreCase))
                 Add("sidecar", "使用本地 sidecar（true/false）", def.UseSidecar ? "true" : "false");
@@ -140,7 +193,8 @@ public partial class SourceEditorWindow : Window
     private void ReadForm(SourceDefinition def)
     {
         def.Enabled = ParseBool(V("enabled"), def.Enabled);
-        def.Cookie = V("cookie");
+        if (!def.IsBuiltin) def.Cookie = V("cookie");
+        else def.Cookie = "";
         def.RequestIntervalMs = Math.Clamp(ParseInt(V("interval"), def.RequestIntervalMs), 200, 60000);
 
         if (def.IsBuiltin)
@@ -225,7 +279,7 @@ public partial class SourceEditorWindow : Window
             }
 
             SourceStore.Update(def);
-            OnlineLibrary.Instance.ReloadSources();
+            OnlineLibrary.Instance.ReloadSources(def.Id);
             LoadSources(def.Id);
             AppendLog($"已保存：{def.Name}");
         }
@@ -239,7 +293,7 @@ public partial class SourceEditorWindow : Window
     {
         var def = SourceStore.CreateCustom();
         SourceStore.Update(def);
-        OnlineLibrary.Instance.ReloadSources();
+        OnlineLibrary.Instance.ReloadSources(def.Id);
         LoadSources(def.Id);
         AppendLog("已新建书源，填好接口后点保存");
     }
@@ -258,7 +312,7 @@ public partial class SourceEditorWindow : Window
         if (result != MessageBoxResult.OK) return;
 
         SourceStore.Remove(_current.Id);
-        OnlineLibrary.Instance.ReloadSources();
+        OnlineLibrary.Instance.ReloadSources(_current.Id);
         LoadSources();
         AppendLog("书源已删除");
     }
@@ -300,7 +354,7 @@ public partial class SourceEditorWindow : Window
             foreach (var chapter in chapters.Take(5))
                 AppendLog($"  #{chapter.Index} {chapter.Title} ({chapter.Id})");
             if (TestChapterId.Text.Trim().Length == 0 && chapters.Count > 0)
-                TestChapterId.Text = chapters[0].Id;
+                TestChapterId.Text = (chapters.FirstOrDefault(x => !x.IsVip) ?? chapters[0]).Id;
         }
         catch (Exception ex)
         {
@@ -323,23 +377,15 @@ public partial class SourceEditorWindow : Window
             var source = BuildTempSource();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
-            OnlineChapterInfo chapter;
-            if (chapterId.Length == 0)
-            {
-                var chapters = await source.GetCatalogAsync(bookId, cts.Token);
-                if (chapters.Count == 0) throw new InvalidOperationException("目录为空");
-                chapter = chapters[0];
-            }
-            else
-            {
-                chapter = new OnlineChapterInfo { Id = chapterId, Title = "测试章节", Index = 1 };
-            }
+            var chapters = await source.GetCatalogAsync(bookId, cts.Token);
+            var chapter = chapterId.Length == 0
+                ? chapters.FirstOrDefault(x => !x.IsVip) ?? chapters.FirstOrDefault()
+                : chapters.FirstOrDefault(x => x.Id == chapterId);
+            if (chapter == null) throw new InvalidOperationException("目录中没有对应章节");
 
             AppendLog($"下载正文 {bookId}/{chapter.Id} …");
-            string text = await source.GetChapterTextAsync(bookId, chapter, cts.Token);
-            string first = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            if (first.Length > 100) first = first[..100];
-            AppendLog($"正文 {text.Length} 字：{first}");
+            string text = await OnlineLibrary.Instance.ReadCheckedAsync(source, bookId, chapter, cts.Token);
+            AppendLog($"已验证完整正文，共 {text.Length} 字");
         }
         catch (Exception ex)
         {

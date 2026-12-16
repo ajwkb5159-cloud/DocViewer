@@ -1,42 +1,43 @@
-using System.Collections.Concurrent;
-
 namespace DocViewer.Core.Online;
 
 public sealed class OnlineChapterResult
 {
-    public bool Ok { get; init; }
-    public List<Paragraph> Paragraphs { get; init; } = new();
-    public string Error { get; init; } = "";
-    public bool IsUnavailable { get; init; }
+    public ChapterAccess Status { get; private init; }
+    public bool Ok => Status == ChapterAccess.Complete;
+    public List<Paragraph> Paragraphs { get; private init; } = new();
+    public string Error { get; private init; } = "";
+    public bool IsUnavailable => !Ok && Status != ChapterAccess.TemporaryFailure;
 
-    public static OnlineChapterResult Success(List<Paragraph> paragraphs) => new() { Ok = true, Paragraphs = paragraphs };
+    private OnlineChapterResult() { }
 
-    public static OnlineChapterResult Failure(string error) => new()
-    {
-        Ok = false,
-        Error = error,
-        IsUnavailable = error.Contains("会员", StringComparison.Ordinal) ||
-                        error.Contains("SVIP", StringComparison.Ordinal) ||
-                        error.Contains("锁定", StringComparison.Ordinal) ||
-                        error.Contains("付费", StringComparison.Ordinal) ||
-                        error.Contains("试读", StringComparison.Ordinal)
-    };
+    public static OnlineChapterResult Success(List<Paragraph> paragraphs) =>
+        new() { Status = ChapterAccess.Complete, Paragraphs = paragraphs };
+
+    public static OnlineChapterResult Failure(ChapterAccess status) =>
+        new() { Status = status, Error = ChapterChecks.Message(status) };
+
+    public static OnlineChapterResult Failure(string message) =>
+        new() { Status = ChapterAccess.TemporaryFailure, Error = message };
 }
 
 /// <summary>
 /// 在线书源入口：搜索、拉目录、按章实时取正文。
-/// 不落盘、不后台下载；已读章节只留在当前 Book 对象里，翻回去不重复请求。
+/// 不落盘、不后台下载；正文缓存仅在当前阅读会话内有效。
 /// </summary>
 public sealed class OnlineLibrary
 {
     public static OnlineLibrary Instance { get; } = new();
 
     private readonly Dictionary<string, IOnlineSource> _sources = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Task<OnlineChapterResult>> _inflight = new();
+
+    public ReaderAccounts Accounts { get; } = new();
+    public event Action<string>? SourceChanged;
 
     private OnlineLibrary()
     {
+        Accounts.Changed += id => SourceChanged?.Invoke(id);
         AppPaths.Ensure();
+        WebAccounts.RegisterBuiltins(Accounts);
     }
 
     public IReadOnlyList<SourceDefinition> Sources => SourceStore.All;
@@ -60,10 +61,11 @@ public sealed class OnlineLibrary
         return source;
     }
 
-    public void ReloadSources()
+    public void ReloadSources(string? changed = null)
     {
         _sources.Clear();
         SourceStore.Reload();
+        SourceChanged?.Invoke(changed ?? "");
     }
 
     public async Task<IReadOnlyList<OnlineBookInfo>> SearchAsync(string sourceId, string keyword, int page,
@@ -164,32 +166,11 @@ public sealed class OnlineLibrary
         return await discover.GetSectionBooksAsync(sectionId, page, ct).ConfigureAwait(false);
     }
 
-    /// <summary>取一章正文：已读过的直接返回内存里的段落，否则实时请求接口。</summary>
+    /// <summary>从书源请求并检查一章正文。缓存命中和重复请求由本次阅读会话处理。</summary>
     public async Task<OnlineChapterResult> FetchChapterAsync(Book book, int index, CancellationToken ct)
     {
-        if (index < 0 || index >= book.Chapters.Count)
-            return OnlineChapterResult.Failure("章节不存在");
-
-        var chapter = book.Chapters[index];
-        if (chapter.IsLoaded && chapter.Paragraphs.Count > 0)
-            return OnlineChapterResult.Success(chapter.Paragraphs);
-
-        string key = book.SourceId + "|" + book.RemoteId + "|" + index + "|" + chapter.RemoteId;
-        var task = _inflight.GetOrAdd(key, _ => FetchCoreAsync(book, index, ct));
-        try
-        {
-            return await task.ConfigureAwait(false);
-        }
-        finally
-        {
-            // 只移除自己创建的那个任务；前台/预取交替时不要误删同一章的新请求
-            ((ICollection<KeyValuePair<string, Task<OnlineChapterResult>>>)_inflight)
-                .Remove(new KeyValuePair<string, Task<OnlineChapterResult>>(key, task));
-        }
-    }
-
-    private async Task<OnlineChapterResult> FetchCoreAsync(Book book, int index, CancellationToken ct)
-    {
+        // ChapterPrefetcher owns deduplication within this book/session. Never join an old account's request.
+        if ((uint)index >= book.Chapters.Count) return OnlineChapterResult.Failure("章节不存在");
         var chapter = book.Chapters[index];
         try
         {
@@ -199,29 +180,54 @@ public sealed class OnlineLibrary
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(120));
 
-            string text = await source.GetChapterTextAsync(book.RemoteId, new OnlineChapterInfo
+            if (!source.Definition.Enabled) return OnlineChapterResult.Failure("当前书源已禁用");
+            var info = new OnlineChapterInfo
             {
                 Id = chapter.RemoteId,
                 Title = chapter.Title,
                 Index = index + 1,
                 WordCount = chapter.WordCount,
                 IsVip = chapter.IsVip
-            }, timeout.Token).ConfigureAwait(false);
-
+            };
+            string text = await ReadCheckedAsync(source, book.RemoteId, info, timeout.Token).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
             var body = ContentParser.ToParagraphs(text, isHtml: false);
             if (body.Count == 0)
                 throw new InvalidOperationException("接口返回的正文为空");
 
             return OnlineChapterResult.Success(BuildParagraphs(chapter, body));
         }
-        catch (OperationCanceledException)
+        catch (ChapterAccessException ex) { return OnlineChapterResult.Failure(ex.Status); }
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return OnlineChapterResult.Failure("本章加载已取消");
+            return OnlineChapterResult.Failure(ChapterAccess.TemporaryFailure);
         }
-        catch (Exception ex)
+    }
+
+    internal async Task<string> ReadCheckedAsync(IOnlineSource source, string bookId, OnlineChapterInfo chapter,
+        CancellationToken ct)
+    {
+        // Public reading is authoritative: catalog VIP flags are only hints (Zongheng/Fanqie often mark
+        // public chapters as paid). Only when the public path cannot produce a complete chapter do we
+        // ask the official web session, and a signed-out provider just tells the reader to sign in.
+        var provider = Accounts.Find(source.Id);
+        string raw;
+        try
         {
-            return OnlineChapterResult.Failure(ex.Message);
+            raw = await source.GetChapterTextAsync(bookId, chapter, ct).ConfigureAwait(false);
         }
+        catch (ChapterAccessException publicDenied) when (provider != null &&
+            publicDenied.Status is ChapterAccess.Trial or ChapterAccess.Incomplete or
+                ChapterAccess.PendingIntegration or ChapterAccess.SignInRequired)
+        {
+            if (provider.State is LoginState.SignedOut or LoginState.Expired)
+                throw new ChapterAccessException(ChapterAccess.SignInRequired);
+            if (provider.State != LoginState.SignedIn) throw;
+            raw = await Accounts.ReadAsync(source.Id, bookId, chapter, ct).ConfigureAwait(false);
+        }
+        ct.ThrowIfCancellationRequested();
+        ChapterChecks.Verify(raw, chapter.WordCount);
+        return raw;
     }
 
     private static List<Paragraph> BuildParagraphs(Chapter chapter, IEnumerable<string> body)

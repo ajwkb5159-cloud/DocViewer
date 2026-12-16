@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using DocViewer.Core;
 
@@ -33,13 +34,40 @@ public interface IBookSkin
     event EventHandler? HelpRequested;
 }
 
-public sealed class LineVM
+/// <summary>Retain the text elements across turns, with no binding/template rebuild per line.</summary>
+internal static class PageText
 {
-    public string Text { get; init; } = "";
-    public double FontSize { get; init; }
-    public double LineHeight { get; init; }
-    public FontFamily FontFamily { get; init; } = new("宋体");
-    public FontWeight FontWeight { get; init; } = FontWeights.Normal;
-    public Brush Foreground { get; init; } = Brushes.Black;
-    public Thickness Margin { get; init; }
+    private static readonly FontFamily MessageFont = new("微软雅黑");
+    public static void Render(StackPanel host, IReadOnlyList<PageLine> lines, PageStatus status,
+        Brush heading, Brush body)
+    {
+        int count = status.IsLoading ? 1 : lines.Count;
+        var children = host.Children;
+        if (children.Count > count) children.RemoveRange(count, children.Count - count);
+        for (int i = 0; i < count; i++)
+        {
+            if (i == children.Count)
+                children.Add(new TextBlock { LineStackingStrategy = LineStackingStrategy.BlockLineHeight });
+            var text = (TextBlock)children[i];
+            if (status.IsLoading)
+            {
+                text.Text = string.IsNullOrWhiteSpace(status.LoadingText) ? PageStatus.LoadingDots : status.LoadingText;
+                text.FontFamily = MessageFont;
+                text.FontSize = 15 * status.Zoom;
+                text.LineHeight = 28 * status.Zoom;
+                text.FontWeight = FontWeights.Normal;
+                text.Foreground = Brushes.Gray;
+                text.Margin = new Thickness(0, 160 * status.Zoom, 0, 0);
+                return;
+            }
+            var line = lines[i];
+            text.Text = line.Text;
+            if (text.FontFamily.Source != line.FontFamily) text.FontFamily = new FontFamily(line.FontFamily);
+            text.FontSize = line.FontSize * status.Zoom;
+            text.LineHeight = line.LineHeight * status.Zoom;
+            text.FontWeight = line.Bold ? FontWeights.Bold : FontWeights.Normal;
+            text.Foreground = line.IsHeading ? heading : body;
+            text.Margin = new Thickness(0,line.MarginTop * status.Zoom,0,0);
+        }
+    }
 }

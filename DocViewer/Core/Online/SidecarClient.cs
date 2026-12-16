@@ -14,7 +14,9 @@ public sealed class SidecarClient
 {
     public static SidecarClient Instance { get; } = new();
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    // First use may perform device registration >20s; keep room for retry and web fallback.
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(40) };
+    private const long CooldownMs = 60_000;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Process? _process;
@@ -22,17 +24,31 @@ public sealed class SidecarClient
     private string _token = "";
     private int _port;
     private string _lastError = "";
+    private long _cooldownUntil;
 
     public bool IsAvailable => FindExe() != null;
     public bool IsRunning => _process is { HasExited: false };
     public string LastError => _lastError;
+    public bool InCooldown => Environment.TickCount64 < Volatile.Read(ref _cooldownUntil);
+
+    public void ClearFailureCooldown()
+    {
+        Volatile.Write(ref _cooldownUntil, 0);
+        if (_lastError == "sidecar 暂不可用") _lastError = "";
+    }
 
     public async Task<bool> EnsureStartedAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_process is { HasExited: false } && await IsHealthyAsync(ct).ConfigureAwait(false))
+            if (InCooldown)
+            {
+                _lastError = "sidecar 暂不可用";
+                return false;
+            }
+            // Process liveness is enough here; a wedged process is handled by request failure and cooldown.
+            if (_process is { HasExited: false } && _port > 0)
                 return true;
 
             StopLocked();
@@ -110,6 +126,7 @@ public sealed class SidecarClient
 
     public async Task<string> GetChapterTextAsync(string chapterId, CancellationToken ct)
     {
+        if (InCooldown) throw new InvalidOperationException("sidecar 暂不可用");
         try
         {
             return await GetChapterOnceAsync(chapterId, ct).ConfigureAwait(false);
@@ -118,8 +135,41 @@ public sealed class SidecarClient
         {
             // 设备档案失效时 sidecar 会返回 UPSTREAM_TIMEOUT / 空响应；清掉档案重注册一次。
             ResetProfile();
-            return await GetChapterOnceAsync(chapterId, ct).ConfigureAwait(false);
+            try
+            {
+                return await GetChapterOnceAsync(chapterId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Stop();
+                MarkCooldown("sidecar 请求超时");
+                throw new TimeoutException("sidecar 请求超时");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Stop();
+                MarkCooldown(ex.Message);
+                throw;
+            }
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Stop();
+            MarkCooldown("sidecar 请求超时");
+            throw new TimeoutException("sidecar 请求超时");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Stop();
+            MarkCooldown(ex.Message);
+            throw;
+        }
+    }
+
+    private void MarkCooldown(string message)
+    {
+        Volatile.Write(ref _cooldownUntil, Environment.TickCount64 + CooldownMs);
+        if (!string.IsNullOrWhiteSpace(message)) _lastError = message;
     }
 
     private async Task<string> GetChapterOnceAsync(string chapterId, CancellationToken ct)
@@ -248,11 +298,13 @@ public sealed class SidecarClient
     {
         try
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"http://127.0.0.1:{_port}/health");
             request.Headers.TryAddWithoutValidation("X-FQ-Token", _token);
-            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-                .ConfigureAwait(false);
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token).ConfigureAwait(false);
             return response.IsSuccessStatusCode;
         }
         catch

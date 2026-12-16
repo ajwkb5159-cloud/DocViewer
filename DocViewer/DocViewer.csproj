@@ -15,10 +15,10 @@
     <Product>Document Viewer</Product>
     <Company></Company>
     <Description>Document Viewer</Description>
-    <Version>1.26.12.11</Version>
-    <FileVersion>1.26.12.11</FileVersion>
-    <InformationalVersion>1.26.12.11.1</InformationalVersion>
-    <ProductVersion>1.26.12.11.1</ProductVersion>
+    <Version>1.26.12.16</Version>
+    <FileVersion>1.26.12.16</FileVersion>
+    <InformationalVersion>1.26.12.16</InformationalVersion>
+    <ProductVersion>1.26.12.16</ProductVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NeutralLanguage>zh-CN</NeutralLanguage>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
@@ -26,6 +26,10 @@
 
   <ItemGroup>
     <Resource Include="Assets\*.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 
   <ItemGroup>

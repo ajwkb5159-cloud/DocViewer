@@ -10,8 +10,10 @@ namespace DocViewer.Core.Online;
 /// 七猫小说。搜索走 api-bc 的签名接口，目录/正文优先走网页 qimaoapi，
 /// 失败后回退 api-ks 的签名接口（正文为 AES-CBC 加密）。
 /// </summary>
-public sealed class QimaoSource : IOnlineSource, IDiscoverSource
+public sealed class QimaoSource : IOnlineSource, IDiscoverSource, ISessionChapterSource
 {
+    private static readonly TimeSpan LegTimeout = TimeSpan.FromSeconds(20);
+
     private const string SignKey = "d3dGiJc651gSQ8w1";
     private const string AesKey = "242ccb8230d709e1";
     private const string AppId = "com.kmxs.reader";
@@ -27,6 +29,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
     private readonly SourceDefinition _definition;
     private string _token = "";
     private string? _qmParams;
+    private bool _preferApi;
 
     public QimaoSource(SourceDefinition definition)
     {
@@ -74,7 +77,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
 
         string url = SearchHost + "/search/v1/words?" + BuildQuery(parameters);
         string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(token),
-            "https://www.qimao.com/", ct).ConfigureAwait(false);
+            "https://www.qimao.com/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
 
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
@@ -122,7 +125,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
             parameters["sign"] = SignParams(parameters);
             string url = SearchHost + "/api/v4/book/detail?" + BuildQuery(parameters);
             string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(_token),
-                "https://www.qimao.com/", ct).ConfigureAwait(false);
+                "https://www.qimao.com/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
             using var doc = HttpSourceClient.ParseJson(text);
             ThrowIfError(doc.RootElement);
             var book = JsonPath.Select(doc.RootElement, "data.book");
@@ -141,7 +144,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
         {
             string url = WebHost + "/qimaoapi/api/book-detail/main-info?book_id=" + HttpSourceClient.UrlEncode(bookId);
             string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(),
-                WebHost + "/shuku/" + bookId + "/", ct).ConfigureAwait(false);
+                WebHost + "/shuku/" + bookId + "/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
             using var doc = HttpSourceClient.ParseJson(text);
             ThrowIfError(doc.RootElement);
             var book = JsonPath.Select(doc.RootElement, "data.book_detail");
@@ -229,7 +232,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
                      "&date_type=1&date=" + date +
                      "&page=" + Math.Max(1, page);
         string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(),
-            WebHost + "/paihang/", ct).ConfigureAwait(false);
+            WebHost + "/paihang/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
 
         using var doc = HttpSourceClient.ParseJson(text);
         var list = JsonPath.Select(doc.RootElement, "data.table_data");
@@ -256,7 +259,7 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
 
         string url = SearchHost + "/api/v1/leader-board?" + BuildQuery(parameters);
         string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(_token),
-            WebHost + "/", ct).ConfigureAwait(false);
+            WebHost + "/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
 
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
@@ -301,32 +304,68 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
 
     public async Task<IReadOnlyList<OnlineChapterInfo>> GetCatalogAsync(string bookId, CancellationToken ct)
     {
-        Exception? webError = null;
-        try
+        Exception? firstError = null;
+        if (_preferApi)
         {
-            return await GetCatalogFromWebAsync(bookId, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            webError = ex;
+            try
+            {
+                return await GetCatalogFromApiAsync(bookId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsOtherTransportError(ex))
+            {
+                firstError = ex;
+            }
+
+            try
+            {
+                var list = await GetCatalogFromWebRequiredAsync(bookId, ct).ConfigureAwait(false);
+                _preferApi = false;
+                return list;
+            }
+            catch (Exception webError) when (webError is not OperationCanceledException)
+            {
+                throw new InvalidOperationException(
+                    "七猫目录获取失败：" + Short(webError.Message) + " / " + Short(firstError.Message));
+            }
         }
 
         try
         {
-            return await GetCatalogFromApiAsync(bookId, ct).ConfigureAwait(false);
+            var list = await GetCatalogFromWebRequiredAsync(bookId, ct).ConfigureAwait(false);
+            _preferApi = false;
+            return list;
         }
-        catch (Exception apiError)
+        catch (Exception ex) when (IsOtherTransportError(ex))
+        {
+            firstError = ex;
+        }
+
+        try
+        {
+            var list = await GetCatalogFromApiAsync(bookId, ct).ConfigureAwait(false);
+            _preferApi = true;
+            return list;
+        }
+        catch (Exception apiError) when (apiError is not OperationCanceledException)
         {
             throw new InvalidOperationException(
-                "七猫目录获取失败：" + Short(apiError.Message) + " / " + Short(webError?.Message ?? ""));
+                "七猫目录获取失败：" + Short(apiError.Message) + " / " + Short(firstError?.Message ?? ""));
         }
+    }
+
+    private async Task<IReadOnlyList<OnlineChapterInfo>> GetCatalogFromWebRequiredAsync(string bookId,
+        CancellationToken ct)
+    {
+        var list = await GetCatalogFromWebAsync(bookId, ct).ConfigureAwait(false);
+        if (list.Count == 0) throw new InvalidOperationException("七猫网页目录为空");
+        return list;
     }
 
     private async Task<IReadOnlyList<OnlineChapterInfo>> GetCatalogFromWebAsync(string bookId, CancellationToken ct)
     {
         string url = WebHost + "/qimaoapi/api/book/chapter-list?book_id=" + HttpSourceClient.UrlEncode(bookId);
         string text = await HttpSourceClient.GetTextAsync(url, WebDefinition(),
-            WebHost + "/shuku/" + bookId + "/", ct).ConfigureAwait(false);
+            WebHost + "/shuku/" + bookId + "/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
         var chapters = JsonPath.Select(doc.RootElement, "data.chapters");
@@ -336,9 +375,18 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
 
     private async Task<IReadOnlyList<OnlineChapterInfo>> GetCatalogFromApiAsync(string bookId, CancellationToken ct)
     {
-        string token = _token;
-        var result = await GetCatalogFromApiOnceAsync(bookId, token, ct).ConfigureAwait(false);
-        return result;
+        string token = await EnsureTokenAsync(ct).ConfigureAwait(false);
+        if (token.Length == 0) throw new InvalidOperationException("七猫目录接口缺少 token");
+        try
+        {
+            return await GetCatalogFromApiOnceAsync(bookId, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (NeedsToken(ex))
+        {
+            token = await EnsureTokenAsync(ct, force: true).ConfigureAwait(false);
+            if (token.Length == 0) throw;
+            return await GetCatalogFromApiOnceAsync(bookId, token, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task<IReadOnlyList<OnlineChapterInfo>> GetCatalogFromApiOnceAsync(string bookId, string token,
@@ -348,13 +396,18 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
         parameters["sign"] = SignParams(parameters);
         string url = ContentHost + "/api/v1/chapter/chapter-list?" + BuildQuery(parameters);
         string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(token),
-            "https://www.qimao.com/", ct).ConfigureAwait(false);
+            "https://www.qimao.com/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
         var chapters = JsonPath.Select(doc.RootElement, "data.chapter_lists");
         if (chapters.Count == 0) chapters = JsonPath.Select(doc.RootElement, "data.chapters");
         if (chapters.Count == 0) throw new InvalidOperationException("七猫目录为空");
         return ParseChapters(chapters);
+    }
+
+    private static bool IsOtherTransportError(Exception ex)
+    {
+        return ex is not (ChapterAccessException or OperationCanceledException);
     }
 
     private IReadOnlyList<OnlineChapterInfo> ParseChapters(IReadOnlyList<JsonElement> chapters)
@@ -381,47 +434,121 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
 
     public async Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
     {
-        Exception? webError = null;
-        try
+        if (chapter.IsVip) throw new ChapterAccessException(ChapterAccess.PendingIntegration);
+        return await GetPublicChapterTextAsync(bookId, chapter, ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter, ReaderSession session,
+        CancellationToken ct)
+    {
+        string text = await GetChapterFromWebAsync(bookId, chapter, ct, session).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(text)) throw new ChapterAccessException(ChapterAccess.Trial);
+        return text;
+    }
+
+    private async Task<string> GetPublicChapterTextAsync(string bookId, OnlineChapterInfo chapter,
+        CancellationToken ct)
+    {
+        Exception? firstError = null;
+        if (_preferApi)
         {
-            string text = await GetChapterFromWebAsync(bookId, chapter, ct).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(text)) return text;
-        }
-        catch (Exception ex)
-        {
-            webError = ex;
+            try
+            {
+                string api = await GetChapterFromApiAsync(bookId, chapter, ct).ConfigureAwait(false);
+                _preferApi = true;
+                return api;
+            }
+            catch (Exception ex) when (IsOtherTransportError(ex))
+            {
+                firstError = ex;
+            }
+
+            try
+            {
+                string web = await GetChapterFromWebRequiredAsync(bookId, chapter, ct).ConfigureAwait(false);
+                _preferApi = false;
+                return web;
+            }
+            catch (Exception webError) when (webError is not OperationCanceledException)
+            {
+                if (webError is ChapterAccessException) throw;
+                throw new InvalidOperationException("七猫正文获取失败：" + Short(webError.Message) +
+                                                    " / " + Short(firstError!.Message));
+            }
         }
 
         try
         {
-            return await GetChapterFromApiAsync(bookId, chapter, ct).ConfigureAwait(false);
+            string web = await GetChapterFromWebRequiredAsync(bookId, chapter, ct).ConfigureAwait(false);
+            _preferApi = false;
+            return web;
         }
-        catch (Exception apiError)
+        catch (Exception ex) when (IsOtherTransportError(ex))
         {
-            string message = chapter.IsVip
-                ? "本章为七猫会员章节，请在书源设置里填写有会员权限的 Cookie。"
-                : "七猫正文获取失败：" + Short(apiError.Message) +
-                  (webError != null ? " / " + Short(webError.Message) : "");
-            throw new InvalidOperationException(message);
+            firstError = ex;
+        }
+
+        try
+        {
+            string api = await GetChapterFromApiAsync(bookId, chapter, ct).ConfigureAwait(false);
+            _preferApi = true;
+            return api;
+        }
+        catch (Exception apiError) when (apiError is not OperationCanceledException)
+        {
+            if (apiError is ChapterAccessException) throw;
+            throw new InvalidOperationException("七猫正文获取失败：" + Short(apiError.Message) +
+                                                (firstError != null ? " / " + Short(firstError.Message) : ""));
         }
     }
 
-    private async Task<string> GetChapterFromWebAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
+    private async Task<string> GetChapterFromWebRequiredAsync(string bookId, OnlineChapterInfo chapter,
+        CancellationToken ct)
+    {
+        string text = await GetChapterFromWebAsync(bookId, chapter, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("七猫网页正文为空");
+        return text;
+    }
+
+    private async Task<string> GetChapterFromWebAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct,
+        ReaderSession? session = null)
     {
         string url = WebHost + "/qimaoapi/api/book/chapter";
         string form = "book_id=" + HttpSourceClient.UrlEncode(bookId) +
                       "&chapter_id=" + HttpSourceClient.UrlEncode(chapter.Id);
         string referer = $"{WebHost}/shuku/{bookId}-{chapter.Id}/";
-        string text = await HttpSourceClient.PostFormAsync(url, form, WebDefinition(), referer, ct)
-            .ConfigureAwait(false);
+        string text = await HttpSourceClient.PostFormAsync(url, form, WebDefinition(), referer, ct,
+            deadline: LegTimeout, maxAttempts: 2, session: session).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
+        if (session == null &&
+            (JsonPath.GetBool(doc.RootElement, "data.is_vip") || JsonPath.GetBool(doc.RootElement, "data.is_lock")))
+            throw new ChapterAccessException(ChapterAccess.PendingIntegration);
+        if (JsonPath.GetBool(doc.RootElement, "data.is_preview") || JsonPath.GetBool(doc.RootElement, "data.is_trial"))
+            throw new ChapterAccessException(ChapterAccess.Trial);
         string content = JsonPath.GetString(doc.RootElement, "data.content");
         if (string.IsNullOrWhiteSpace(content)) return "";
         return DecodeContent(content);
     }
 
     private async Task<string> GetChapterFromApiAsync(string bookId, OnlineChapterInfo chapter, CancellationToken ct)
+    {
+        string token = await EnsureTokenAsync(ct).ConfigureAwait(false);
+        if (token.Length == 0) throw new InvalidOperationException("七猫正文接口缺少 token");
+        try
+        {
+            return await GetChapterFromApiOnceAsync(bookId, chapter, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (NeedsToken(ex))
+        {
+            token = await EnsureTokenAsync(ct, force: true).ConfigureAwait(false);
+            if (token.Length == 0) throw;
+            return await GetChapterFromApiOnceAsync(bookId, chapter, token, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string> GetChapterFromApiOnceAsync(string bookId, OnlineChapterInfo chapter, string token,
+        CancellationToken ct)
     {
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -430,10 +557,14 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
         };
         parameters["sign"] = SignParams(parameters);
         string url = ContentHost + "/api/v1/chapter/content?" + BuildQuery(parameters);
-        string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(_token),
-            "https://www.qimao.com/", ct).ConfigureAwait(false);
+        string text = await HttpSourceClient.GetTextAsync(url, WithHeaders(token),
+            "https://www.qimao.com/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
         using var doc = HttpSourceClient.ParseJson(text);
         ThrowIfError(doc.RootElement);
+        if (JsonPath.GetBool(doc.RootElement, "data.is_vip") || JsonPath.GetBool(doc.RootElement, "data.is_lock"))
+            throw new ChapterAccessException(ChapterAccess.PendingIntegration);
+        if (JsonPath.GetBool(doc.RootElement, "data.is_preview") || JsonPath.GetBool(doc.RootElement, "data.is_trial"))
+            throw new ChapterAccessException(ChapterAccess.Trial);
         string content = JsonPath.GetString(doc.RootElement, "data.content");
         if (string.IsNullOrWhiteSpace(content)) throw new InvalidOperationException("正文为空");
         return DecodeContent(content);
@@ -493,16 +624,17 @@ public sealed class QimaoSource : IOnlineSource, IDiscoverSource
         }
     }
 
-    private async Task<string> EnsureTokenAsync(CancellationToken ct)
+    private async Task<string> EnsureTokenAsync(CancellationToken ct, bool force = false)
     {
-        if (_token.Length > 0) return _token;
+        if (!force && _token.Length > 0) return _token;
+        _token = "";
         try
         {
             string form = "cancell_check=1&gender=0&sign=" +
                           HttpSourceClient.Md5Hex("cancell_check=1gender=0" + SignKey);
             string text = await HttpSourceClient.PostFormAsync(
                 "https://xiaoshuo.wtzw.com/api/v1/login/tourist", form, WithHeaders(""),
-                "https://www.qimao.com/", ct).ConfigureAwait(false);
+                "https://www.qimao.com/", ct, deadline: LegTimeout, maxAttempts: 2).ConfigureAwait(false);
             using var doc = HttpSourceClient.ParseJson(text);
             ThrowIfError(doc.RootElement);
             _token = JsonPath.GetString(doc.RootElement, "data.token");

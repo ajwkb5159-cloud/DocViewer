@@ -9,8 +9,9 @@ namespace DocViewer.Core.Online;
 /// div.content，data-prescription=1 表示付费试读，不展示拆字广告。
 /// 书库提供免费书库和最新更新两组栏目。
 /// </summary>
-public sealed class ZonghengSource : IOnlineSource, IDiscoverSource
+public sealed class ZonghengSource : IOnlineSource, IDiscoverSource, ISessionChapterSource
 {
+    private static readonly TimeSpan LegTimeout = TimeSpan.FromSeconds(20);
     private const string WebHost = "https://www.zongheng.com";
     private const string SearchHost = "https://search.zongheng.com";
     private const string BookApiHost = "https://bookapi.zongheng.com";
@@ -176,9 +177,22 @@ public sealed class ZonghengSource : IOnlineSource, IDiscoverSource
         });
     }
 
-    public async Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter,
+    public Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter,
         CancellationToken ct)
     {
+        return GetChapterTextCoreAsync(bookId, chapter, null, ct);
+    }
+
+    public Task<string> GetChapterTextAsync(string bookId, OnlineChapterInfo chapter, ReaderSession session,
+        CancellationToken ct)
+    {
+        return GetChapterTextCoreAsync(bookId, chapter, session, ct);
+    }
+
+    private async Task<string> GetChapterTextCoreAsync(string bookId, OnlineChapterInfo chapter,
+        ReaderSession? session, CancellationToken ct)
+    {
+        // Catalog price/level is only a hint; the reading page's data-prescription decides access.
         string url = ReadHost + "/chapter/" + HttpSourceClient.UrlEncode(bookId) +
                      "/" + HttpSourceClient.UrlEncode(chapter.Id) + ".html";
         string referer = WebHost + "/detail/" + HttpSourceClient.UrlEncode(bookId);
@@ -186,13 +200,15 @@ public sealed class ZonghengSource : IOnlineSource, IDiscoverSource
         Exception? last = null;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(referer), referer, ct)
-                .ConfigureAwait(false);
+            string html = await HttpSourceClient.GetTextAsync(url, WebDefinition(referer), referer, ct,
+                deadline: session != null ? LegTimeout : null,
+                maxAttempts: session != null ? 2 : 3,
+                session: session).ConfigureAwait(false);
             try
             {
                 return ParseChapterHtml(html);
             }
-            catch (InvalidOperationException ex) when (!ex.Message.Contains("付费", StringComparison.Ordinal))
+            catch (InvalidOperationException ex) when (ex is not ChapterAccessException)
             {
                 // 偶发反爬/空页时稍等重试一次；真正改版时第二次仍会抛出
                 last = ex;
@@ -215,8 +231,7 @@ public sealed class ZonghengSource : IOnlineSource, IDiscoverSource
                       html.Contains("本章节为VIP章节", StringComparison.Ordinal) ||
                       html.Contains("需要订阅才可以继续阅读", StringComparison.Ordinal);
         if (preview)
-            throw new InvalidOperationException(
-                "本章为纵横付费章节，网页只提供试读，请在纵横中文网订阅后阅读");
+            throw new ChapterAccessException(ChapterAccess.Trial);
 
         int start = match.Index + match.Length;
         int end = FindDivEnd(html, start);

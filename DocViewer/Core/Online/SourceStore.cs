@@ -62,8 +62,8 @@ public static class SourceStore
                 {
                     var target = _all[index];
                     target.Enabled = definition.Enabled;
-                    target.Cookie = definition.Cookie;
-                    target.Headers = definition.Headers;
+                    target.Cookie = "";
+                    target.Headers = SanitizeBuiltinHeaders(definition.Headers);
                     target.RequestIntervalMs = Math.Clamp(definition.RequestIntervalMs, 200, 60000);
                     target.UseSidecar = definition.UseSidecar;
                 }
@@ -143,8 +143,9 @@ public static class SourceStore
                 if (builtin != null)
                 {
                     builtin.Enabled = saved.Enabled;
-                    builtin.Cookie = saved.Cookie ?? "";
-                    builtin.Headers = saved.Headers ?? new Dictionary<string, string>();
+                    // Built-in sessions use the encrypted account store; never keep legacy plaintext cookies.
+                    builtin.Cookie = "";
+                    builtin.Headers = SanitizeBuiltinHeaders(saved.Headers);
                     builtin.RequestIntervalMs = saved.RequestIntervalMs > 0 ? saved.RequestIntervalMs : builtin.RequestIntervalMs;
                     builtin.UseSidecar = saved.UseSidecar;
                 }
@@ -159,6 +160,18 @@ public static class SourceStore
 
         _all = builtins;
         SaveLocked();
+    }
+
+    private static Dictionary<string, string> SanitizeBuiltinHeaders(Dictionary<string, string>? headers)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (headers == null) return result;
+        foreach (var pair in headers)
+        {
+            if (pair.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)) continue;
+            result[pair.Key] = pair.Value;
+        }
+        return result;
     }
 
     private static void SaveLocked()

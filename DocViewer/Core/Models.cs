@@ -26,6 +26,10 @@ public sealed class Chapter
     /// <summary>目录标记的会员/锁定章节。</summary>
     public bool IsVip { get; set; }
 
+    public int CountCharacters() => IsLoaded
+        ? Paragraphs.Where(p => !p.IsHeading).Sum(p => p.Text.Length)
+        : Math.Max(0, WordCount);
+
     public string LoadError { get; set; } = "";
 }
 
@@ -50,9 +54,7 @@ public sealed class Book
 
     public void Recount()
     {
-        CharCount = Chapters.Sum(c => c.IsLoaded
-            ? c.Paragraphs.Where(p => !p.IsHeading).Sum(p => p.Text.Length)
-            : Math.Max(0, c.WordCount));
+        CharCount = Chapters.Sum(c => c.CountCharacters());
     }
 }
 
@@ -74,6 +76,8 @@ public sealed class PageLine
 
 public sealed class PageStatus
 {
+    public const string LoadingDots = "......";
+
     public int Page { get; set; } = 1;
     public int Total { get; set; } = 1;
     public int Words { get; set; }

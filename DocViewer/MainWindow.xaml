@@ -30,6 +30,13 @@
         </ContextMenu>
     </Window.ContextMenu>
 
-    <ContentControl x:Name="SkinHost" />
+    <Grid>
+        <ContentControl x:Name="SkinHost" />
+        <Border x:Name="ReaderNotice" Visibility="Collapsed" IsHitTestVisible="False"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,3"
+                Padding="10,3" CornerRadius="3" Background="#F52C3642" MaxWidth="720">
+            <TextBlock x:Name="NoticeText" Foreground="White" FontSize="12" TextTrimming="CharacterEllipsis"/>
+        </Border>
+    </Grid>
 
 </Window>

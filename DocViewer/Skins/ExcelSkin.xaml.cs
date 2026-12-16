@@ -78,19 +78,23 @@ public partial class ExcelSkin : UserControl, IBookSkin
         return Math.Ceiling(block.DesiredSize.Height) + 4;
     }
 
-    public void Render(IReadOnlyList<PageLine> lines, PageStatus status)
-    {
-        _zoom = ClampZoom(status.Zoom);
-        _sheetScale.ScaleX = _zoom;
-        _sheetScale.ScaleY = _zoom;
-        ZoomText.Text = $"{Math.Round(_zoom * 100):0}%";
+    private int _nextCell, _nextRow;
+    private double _columnsWidth = -1;
 
+    // Stable column order allows us to reuse the borders and text blocks of the previous sheet.
+    private int PrepareGrid(double viewWidth)
+    {
+        _nextCell = _nextRow = 0;
+        if (viewWidth == _columnsWidth && SheetGrid.ColumnDefinitions.Count > 0)
+        {
+            if (SheetGrid.Children.Count > 0 && SheetGrid.Children[SheetGrid.Children.Count - 1] is not Border { Child: TextBlock })
+                SheetGrid.Children.RemoveAt(SheetGrid.Children.Count - 1);
+            return SheetGrid.ColumnDefinitions.Count;
+        }
+        _columnsWidth = viewWidth;
         SheetGrid.Children.Clear();
         SheetGrid.RowDefinitions.Clear();
         SheetGrid.ColumnDefinitions.Clear();
-
-        double viewWidth = ViewWidth(_zoom);
-
         // 固定列宽，右侧补空白列把窗口铺满（真实 Excel 的观感）
         double[] widths = { 38, 50, TextColumnWidth, 86, 78, 104, 110 };
         double usedWidth = 0;
@@ -111,7 +115,25 @@ public partial class ExcelSkin : UserControl, IBookSkin
             SheetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(20, viewWidth - usedWidth)) });
             extra++;
         }
-        int columns = 7 + extra;
+        return 7 + extra;
+    }
+
+    private void TrimGrid()
+    {
+        int cells = SheetGrid.Children.Count - _nextCell;
+        if (cells > 0) SheetGrid.Children.RemoveRange(_nextCell, cells);
+        int rows = SheetGrid.RowDefinitions.Count - _nextRow;
+        if (rows > 0) SheetGrid.RowDefinitions.RemoveRange(_nextRow, rows);
+    }
+
+    public void Render(IReadOnlyList<PageLine> lines, PageStatus status)
+    {
+        _zoom = ClampZoom(status.Zoom);
+        _sheetScale.ScaleX = _zoom;
+        _sheetScale.ScaleY = _zoom;
+        ZoomText.Text = $"{Math.Round(_zoom * 100):0}%";
+
+        int columns = PrepareGrid(ViewWidth(_zoom));
 
         // 列标行
         AddRow(HeaderHeight);
@@ -130,9 +152,10 @@ public partial class ExcelSkin : UserControl, IBookSkin
         if (status.IsLoading)
         {
             AddStarRow();
+            TrimGrid();
             var message = new TextBlock
             {
-                Text = string.IsNullOrWhiteSpace(status.LoadingText) ? "正在加载文档…" : status.LoadingText,
+                Text = string.IsNullOrWhiteSpace(status.LoadingText) ? PageStatus.LoadingDots : status.LoadingText,
                 FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
                 FontSize = 13,
                 Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66)),
@@ -192,6 +215,7 @@ public partial class ExcelSkin : UserControl, IBookSkin
             AddFillerRow(filler, firstRow + lines.Count + (filler - (2 + lines.Count)), columns, rowHeightAlreadyAdded: true);
         }
 
+        TrimGrid();
         if (lines.Count > 0)
         {
             var selection = new Border
@@ -236,19 +260,31 @@ public partial class ExcelSkin : UserControl, IBookSkin
         return $"2026/{month:00}/{day:00}";
     }
 
-    private void AddRow(double height)
-    {
-        SheetGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height) });
-    }
+    private void AddRow(double height) => SetRow(new GridLength(height));
+    private void AddStarRow() => SetRow(new GridLength(1, GridUnitType.Star));
 
-    private void AddStarRow()
+    private void SetRow(GridLength height)
     {
-        SheetGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        if (_nextRow == SheetGrid.RowDefinitions.Count)
+            SheetGrid.RowDefinitions.Add(new RowDefinition { Height = height });
+        else if (SheetGrid.RowDefinitions[_nextRow].Height != height)
+            SheetGrid.RowDefinitions[_nextRow].Height = height;
+        _nextRow++;
     }
 
     private void AddCell(int row, int column, string text, bool headerRow = false, bool rowHeader = false,
         bool bold = false, double fontSize = 14, double lineHeight = 17.5)
     {
+        int index = _nextCell++;
+        if (index < SheetGrid.Children.Count &&
+            SheetGrid.Children[index] is Border { Child: TextBlock existing })
+        {
+            existing.Text = text;
+            existing.FontSize = rowHeader ? 10.5 : fontSize;
+            existing.LineHeight = rowHeader ? 17.5 : lineHeight;
+            existing.FontWeight = bold || rowHeader || headerRow ? FontWeights.SemiBold : FontWeights.Normal;
+            return;
+        }
         var textBlock = new TextBlock
         {
             Text = text,

@@ -14,6 +14,7 @@ public static class AppPaths
     public static string SourcesFile => Path.Combine(Root, "sources.json");
     public static string HistoryFile => Path.Combine(Root, "history.json");
     public static string OnlineDir => Path.Combine(Root, "online");
+    public static string AccountsDir => Path.Combine(Root, "accounts");
     public static string SidecarDataDir => Path.Combine(Root, "sidecar");
 
     /// <summary>与 exe 同目录的 Tools 文件夹（sidecar 等）。</summary>

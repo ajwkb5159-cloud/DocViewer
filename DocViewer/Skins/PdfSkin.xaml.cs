@@ -65,41 +65,14 @@ public partial class PdfSkin : UserControl, IBookSkin
             MarginRight * _zoom,
             MarginBottom * _zoom);
 
+        PageText.Render(LinesHost, lines, status, _headingBrush, _bodyBrush);
         if (status.IsLoading)
         {
-            LinesHost.ItemsSource = new List<LineVM>
-            {
-                new()
-                {
-                    Text = string.IsNullOrWhiteSpace(status.LoadingText) ? "正在加载文档…" : status.LoadingText,
-                    FontSize = 15 * _zoom,
-                    LineHeight = 28 * _zoom,
-                    FontFamily = new FontFamily("微软雅黑"),
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80)),
-                    Margin = new Thickness(0, 160 * _zoom, 0, 0)
-                }
-            };
             FooterText.Text = "";
-            PageBox.Text = status.IsError ? "!" : "…";
+            PageBox.Text = status.IsError ? "!" : PageStatus.LoadingDots;
             ZoomText.Text = $"{Math.Round(_zoom * 100):0}%";
             return;
         }
-
-        var vms = new List<LineVM>(lines.Count);
-        foreach (var line in lines)
-        {
-            vms.Add(new LineVM
-            {
-                Text = line.Text,
-                FontSize = line.FontSize * _zoom,
-                LineHeight = line.LineHeight * _zoom,
-                FontFamily = new FontFamily(line.FontFamily),
-                FontWeight = line.Bold ? FontWeights.Bold : FontWeights.Normal,
-                Foreground = line.IsHeading ? _headingBrush : _bodyBrush,
-                Margin = new Thickness(0, line.MarginTop * _zoom, 0, 0)
-            });
-        }
-        LinesHost.ItemsSource = vms;
 
         FooterText.Text = $"{status.Page}";
         FooterText.FontSize = 10 * _zoom;

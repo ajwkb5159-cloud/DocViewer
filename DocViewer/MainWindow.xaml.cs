@@ -34,16 +34,14 @@ public partial class MainWindow : Window
     private LibraryWindow? _library;
     private HelpWindow? _help;
     private string? _pendingOnline;
-    private int _loadingChapter = -1;
-    private int _pendingLoadPage = -1;
-    private bool _pendingLastPage;
+    private bool _openingCatalog;
+    private readonly ProgressWriter _writer = new();
     private int _bookGeneration;
     private string _historyKey = "";
     private int _historyChapter = -1;
     private int _historyPage = -1;
     private string _historySkin = "";
     private ChapterPrefetcher? _prefetcher;
-    private CancellationTokenSource? _onlineCts;
     private bool _closing;
 
     public MainWindow()
@@ -60,6 +58,7 @@ public partial class MainWindow : Window
         ApplyChrome();
         UpdateMenuChecks();
 
+        OnlineLibrary.Instance.SourceChanged += OnSourceChanged;
         Loaded += OnLoaded;
         SizeChanged += OnSizeChanged;
         PreviewKeyDown += OnKeyDown;
@@ -68,7 +67,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _closing = true;
-            SaveState();
+            OnlineLibrary.Instance.SourceChanged -= OnSourceChanged;
             StopOnlineSession();
             OnlineLibrary.Instance.Shutdown();
         };
@@ -87,13 +86,11 @@ public partial class MainWindow : Window
         {
             switch (nav)
             {
-                case PageNav.First: _page = 0; break;
-                case PageNav.Last: _page = _pages.Count - 1; break;
+                case PageNav.First: Move(Turn.First); return;
+                case PageNav.Last: Move(Turn.Last); return;
                 case PageNav.Prev: PrevPage(); return;
                 case PageNav.Next: NextPage(); return;
             }
-            Render();
-            SaveState();
         };
         skin.OpenRequested += (_, _) => OpenBook();
         skin.NavRequested += (_, _) => ShowNavigation();
@@ -104,6 +101,7 @@ public partial class MainWindow : Window
     {
         _chapter = Math.Max(0, _state.Chapter);
         _page = Math.Max(0, _state.Page);
+        _fontScale = _state.FontScale is >= 0.8 and <= 1.6 ? _state.FontScale : 1;
         _zoom = _state.Zoom is > 0.2 and < 3 ? _state.Zoom : 1.0;
         _autoZoom = _state.AutoZoom;
         Topmost = _state.Topmost;
@@ -218,8 +216,7 @@ public partial class MainWindow : Window
             _pendingOnline = null;
             await OpenOnlineSpecAsync(spec);
         }
-
-        Repaginate(render: true);
+        else Repaginate(render: true);
 
         if (Cli.UiTest is { Length: > 0 } uiDir)
         {
@@ -240,22 +237,26 @@ public partial class MainWindow : Window
     private async Task OpenOnlineSpecAsync(string spec)
     {
         var parsed = ParseOnlineSpec(spec);
-        if (parsed == null) return;
-
+        int generation = ++_bookGeneration;
+        _openingCatalog = true;
+        _failedCatalog = null;
+        _chapter = _page = 0;
+        RenderLoading(PageStatus.LoadingDots);
         try
         {
+            if (parsed == null) throw new FormatException();
             var book = await OnlineLibrary.Instance.OpenBookAsync(parsed.Value.Source, parsed.Value.Book,
                 CancellationToken.None);
-            bool resume = true;
-            AdoptOnlineBook(book, resume);
+            if (generation != _bookGeneration || _closing) return;
+            _openingCatalog = false;
+            AdoptOnlineBook(book, true);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            bool quiet = Cli.Shot != null || Cli.SelfTest != null || Cli.OnlineTest != null ||
-                         Cli.UiTest != null;
-            if (!quiet)
-                MessageBox.Show(this, "无法打开在线书：\n" + ex.Message, "打开", MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+            if (generation != _bookGeneration || _closing) return;
+            _openingCatalog = false;
+            _failedCatalog = spec;
+            RenderLoading("目录加载失败，按 Ctrl+R 重试", true);
         }
     }
 
@@ -639,57 +640,11 @@ public partial class MainWindow : Window
             Render();
     }
 
-    private void Repaginate(bool render)
-    {
-        if (!_ready) return;
-        var chapter = _book.Chapters[_chapter];
-
-        if (_book.IsOnline && !chapter.IsLoaded)
-        {
-            _pages = new List<List<PageLine>> { new() };
-            _page = 0;
-            if (render)
-            {
-                bool error = !string.IsNullOrWhiteSpace(chapter.LoadError);
-                string message = error
-                    ? "本章暂时无法加载\n\n" + chapter.LoadError
-                    : "正在加载文档…";
-                RenderLoading(message, error);
-            }
-            if (string.IsNullOrWhiteSpace(chapter.LoadError))
-                _ = EnsureOnlineChapterAsync(_chapter, _pendingLastPage);
-            return;
-        }
-
-        var config = _skin.CreateConfig(_fontScale, _zoom);
-        _pages = Paginator.Paginate(chapter.Paragraphs, config);
-        if (_pages.Count == 0) _pages.Add(new List<PageLine>());
-
-        if (_pendingLastPage)
-        {
-            _page = _pages.Count - 1;
-            _pendingLastPage = false;
-        }
-        else if (_pendingLoadPage >= 0)
-        {
-            _page = Math.Clamp(_pendingLoadPage, 0, _pages.Count - 1);
-            _pendingLoadPage = -1;
-        }
-        else
-        {
-            _page = Math.Clamp(_page, 0, _pages.Count - 1);
-        }
-
-        if (render) Render();
-    }
-
     private void Render()
     {
         if (!_ready || _pages.Count == 0) return;
         var chapter = _book.Chapters[_chapter];
-        int firstRow = 0;
-        for (int i = 0; i < _page && i < _pages.Count; i++)
-            firstRow += _pages[i].Count;
+        int firstRow = _shown?.FirstRow[_page] ?? 0;
 
         _skin.Render(_pages[Math.Clamp(_page, 0, _pages.Count - 1)], new PageStatus
         {
@@ -735,198 +690,6 @@ public partial class MainWindow : Window
         return string.Join("\n", output).Trim();
     }
 
-    private async Task EnsureOnlineChapterAsync(int index, bool toLast)
-    {
-        if (!_book.IsOnline || index < 0 || index >= _book.Chapters.Count) return;
-        if (_loadingChapter == index) return;
-
-        var chapter = _book.Chapters[index];
-        if (chapter.IsLoaded)
-        {
-            if (_chapter == index) UpdatePrefetchWindow();
-            return;
-        }
-
-        _loadingChapter = index;
-        int generation = _bookGeneration;
-        var book = _book;
-        var prefetcher = _prefetcher;
-        bool paused = false;
-
-        try
-        {
-            OnlineChapterResult result;
-            var inFlight = prefetcher?.GetInFlight(index);
-            if (inFlight != null)
-            {
-                // 目标章正好在预取：复用同一个请求，避免取消后重新拉一次
-                try
-                {
-                    result = _onlineCts is { } cts
-                        ? await inFlight.WaitAsync(cts.Token)
-                        : await inFlight;
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-            }
-            else
-            {
-                if (prefetcher != null)
-                {
-                    await prefetcher.PauseAsync();
-                    paused = true;
-                }
-
-                if (chapter.IsLoaded)
-                {
-                    if (_chapter == index)
-                    {
-                        _pendingLastPage = toLast;
-                        Repaginate(render: true);
-                        UpdatePrefetchWindow();
-                        SaveState();
-                    }
-                    return;
-                }
-
-                // 暂停/换书期间可能已经切走了，别再为旧书发起新请求
-                if (generation != _bookGeneration || !ReferenceEquals(book, _book) || _closing) return;
-
-                result = await OnlineLibrary.Instance.FetchChapterAsync(
-                    book, index, _onlineCts?.Token ?? CancellationToken.None);
-            }
-
-            if (generation != _bookGeneration || !ReferenceEquals(book, _book) || _closing) return;
-
-            if (result.Ok)
-            {
-                chapter.Paragraphs = result.Paragraphs;
-                chapter.IsLoaded = true;
-                chapter.LoadError = "";
-                chapter.IsUnavailable = false;
-                book.Recount();
-
-                if (_chapter == index)
-                {
-                    _pendingLastPage = toLast;
-                    Repaginate(render: true);
-                    UpdatePrefetchWindow();
-                }
-                SaveState();
-            }
-            else
-            {
-                if (_onlineCts?.IsCancellationRequested == true || _closing) return;
-                chapter.LoadError = result.Error;
-                chapter.IsUnavailable = result.IsUnavailable;
-                if (_chapter == index)
-                    RenderLoading("本章暂时无法加载\n\n" + result.Error, isError: true);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 关闭/换书/前台暂停取消：不写错误，也不覆盖已有正文
-        }
-        finally
-        {
-            if (paused) prefetcher?.Resume();
-            if (_loadingChapter == index) _loadingChapter = -1;
-        }
-    }
-
-    private void RetryCurrentChapter()
-    {
-        if (!_book.IsOnline) return;
-        var chapter = _book.Chapters[_chapter];
-        chapter.IsLoaded = false;
-        chapter.Paragraphs.Clear();
-        chapter.LoadError = "";
-        chapter.IsUnavailable = false;
-        _pendingLoadPage = _page;
-        Repaginate(render: true);
-        SaveState();
-    }
-
-    private void NextPage()
-    {
-        var chapter = _book.Chapters[_chapter];
-        if (_book.IsOnline && !chapter.IsLoaded)
-        {
-            _ = EnsureOnlineChapterAsync(_chapter, false);
-            return;
-        }
-
-        if (_page + 1 < _pages.Count)
-        {
-            _page++;
-        }
-        else if (_chapter + 1 < _book.Chapters.Count)
-        {
-            _chapter++;
-            _page = 0;
-            UpdatePrefetchWindow();
-            Repaginate(render: true);
-            SaveState();
-            return;
-        }
-        else
-        {
-            return;
-        }
-        Render();
-        SaveState();
-    }
-
-    private void PrevPage()
-    {
-        var chapter = _book.Chapters[_chapter];
-        if (_book.IsOnline && !chapter.IsLoaded)
-        {
-            _ = EnsureOnlineChapterAsync(_chapter, false);
-            return;
-        }
-
-        if (_page > 0)
-        {
-            _page--;
-        }
-        else if (_chapter > 0)
-        {
-            _chapter--;
-            _page = 0;
-            UpdatePrefetchWindow();
-            if (_book.IsOnline && !_book.Chapters[_chapter].IsLoaded)
-            {
-                _pendingLastPage = true;
-                Repaginate(render: true);
-                SaveState();
-                return;
-            }
-            Repaginate(render: false);
-            _page = _pages.Count - 1;
-        }
-        else
-        {
-            return;
-        }
-        Render();
-        SaveState();
-    }
-
-    private void GoChapter(int index)
-    {
-        if (index < 0 || index >= _book.Chapters.Count) return;
-        _chapter = index;
-        _page = 0;
-        _pendingLoadPage = -1;
-        _pendingLastPage = false;
-        UpdatePrefetchWindow();
-        Repaginate(render: true);
-        SaveState();
-    }
-
     private void SetZoom(double value, bool manual)
     {
         _zoom = Math.Clamp(value, 0.4, 2.5);
@@ -955,14 +718,13 @@ public partial class MainWindow : Window
     {
         try
         {
+            var loaded = BookLoader.Load(path);
             StopOnlineSession();
             _pendingOnline = null;
-            _book = BookLoader.Load(path);
+            _book = loaded;
             _bookGeneration++;
             _chapter = 0;
             _page = 0;
-            _pendingLoadPage = -1;
-            _pendingLastPage = false;
             _state.BookPath = path;
             Repaginate(render: true);
             SaveState();
@@ -975,40 +737,35 @@ public partial class MainWindow : Window
 
     private void StopOnlineSession()
     {
+        SaveState();
+        _writer.Flush();
         _bookGeneration++;
-        _loadingChapter = -1;
-        _pendingLastPage = false;
-        _pendingLoadPage = -1;
-
+        _openingCatalog = false;
+        _failedCatalog = null;
+        ResetNavigation();
         _prefetcher?.Dispose();
         _prefetcher = null;
-
-        _onlineCts?.Cancel();
-        _onlineCts?.Dispose();
-        _onlineCts = null;
-
-        // 换书/关软件：取消排队与进行中的请求，并清空已经缓存在内存里的正文
         ChapterPrefetcher.ClearLoadedChapters(_book);
+    }
+
+    private void OnSourceChanged(string id)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(() => OnSourceChanged(id)); return; }
+        if (_closing || !_book.IsOnline || (id.Length != 0 &&
+            !id.Equals(_book.SourceId, StringComparison.OrdinalIgnoreCase))) return;
+
+        // Stop the old book session before asking for content under the new identity.
+        int chapter = _chapter, page = _page;
+        AdoptOnlineBook(_book, false, chapter, page);
     }
 
     private void StartOnlineSession(Book book)
     {
-        _onlineCts?.Cancel();
-        _onlineCts?.Dispose();
-        _onlineCts = new CancellationTokenSource();
-
         int interval = SourceStore.Find(book.SourceId)?.RequestIntervalMs ?? 1200;
-        _prefetcher = new ChapterPrefetcher(book,
-            (b, index, ct) => OnlineLibrary.Instance.FetchChapterAsync(b, index, ct),
+        _prefetcher = new ChapterPrefetcher(book, OnlineLibrary.Instance.FetchChapterAsync,
             Math.Max(200, interval));
-    }
-
-    private void UpdatePrefetchWindow()
-    {
-        if (!_book.IsOnline || _prefetcher == null) return;
-        if (_chapter < 0 || _chapter >= _book.Chapters.Count) return;
-        if (!_book.Chapters[_chapter].IsLoaded) return;
-        _prefetcher.UpdateWindow(_chapter);
+        _prefetcher.Loaded += _ => WarmNeighbors();
+        _prefetcher.Evicted += _layouts.Evict;
     }
 
     private void AdoptOnlineBook(Book book, bool resume, int chapter = -1, int page = -1)
@@ -1031,10 +788,7 @@ public partial class MainWindow : Window
         }
 
         _chapter = Math.Clamp(chapter, 0, Math.Max(0, book.Chapters.Count - 1));
-        _page = 0;
-        _pendingLoadPage = Math.Max(0, page);
-        _pendingLastPage = false;
-        _loadingChapter = -1;
+        _page = Math.Max(0, page);
 
         StartOnlineSession(book);
         Repaginate(render: true);
@@ -1044,6 +798,7 @@ public partial class MainWindow : Window
 
     private void ShowLibrary()
     {
+        _writer.Flush();
         if (_library is { IsVisible: true })
         {
             _library.Activate();
@@ -1079,8 +834,6 @@ public partial class MainWindow : Window
 
         _chapter = Math.Clamp(chapter, 0, Math.Max(0, _book.Chapters.Count - 1));
         _page = Math.Max(0, page);
-        _pendingLoadPage = -1;
-        _pendingLastPage = false;
         Repaginate(render: true);
         SaveState();
     }
@@ -1103,8 +856,7 @@ public partial class MainWindow : Window
         int start = Environment.TickCount;
         while (_ready && _book.IsOnline)
         {
-            var chapter = _book.Chapters[_chapter];
-            if (chapter.IsLoaded || !string.IsNullOrWhiteSpace(chapter.LoadError)) break;
+            if (_target == null && (_shown != null || _failedTarget != null)) break;
             if (Environment.TickCount - start >= timeoutMs) break;
             await Task.Delay(120);
         }
@@ -1134,6 +886,7 @@ public partial class MainWindow : Window
             _nav.Activate();
             return;
         }
+        if (_failedCatalog != null || _openingCatalog) return;
         _nav = new ChapterWindow(_book, _chapter) { Owner = this, Icon = Icon };
         _nav.ChapterSelected += (_, index) =>
         {
@@ -1145,6 +898,7 @@ public partial class MainWindow : Window
 
     private void SaveState()
     {
+        if (!_ready || _shown == null || _shownChapter != _chapter || _openingCatalog || _failedCatalog != null) return;
         if (_book.IsOnline)
         {
             _state.BookPath = "";
@@ -1164,30 +918,30 @@ public partial class MainWindow : Window
         _state.Page = _page;
         _state.Skin = _skin.Kind.ToString().ToLowerInvariant();
         _state.Zoom = _zoom;
+        _state.FontScale = _fontScale;
         _state.AutoZoom = _autoZoom;
         _state.Topmost = Topmost;
-        _state.Save();
-        UpdateHistory();
+        _writer.Schedule(_state, CreateHistory());
     }
 
-    private void UpdateHistory(bool force = false)
+    private HistoryEntry? CreateHistory()
     {
-        if (!_book.IsOnline && string.IsNullOrWhiteSpace(_book.Path)) return;
+        if (!_book.IsOnline && string.IsNullOrWhiteSpace(_book.Path)) return null;
 
         string key = _book.IsOnline
             ? HistoryStore.OnlineKey(_book.SourceId, _book.RemoteId)
             : HistoryStore.LocalKey(_book.Path);
         string skin = _skin.Kind.ToString().ToLowerInvariant();
 
-        if (!force && key == _historyKey && _chapter == _historyChapter &&
+        if (key == _historyKey && _chapter == _historyChapter &&
             _page == _historyPage && skin == _historySkin)
-            return;
+            return null;
 
         string chapterTitle = _chapter >= 0 && _chapter < _book.Chapters.Count
             ? _book.Chapters[_chapter].Title
             : "";
 
-        HistoryStore.Touch(new HistoryEntry
+        var entry = new HistoryEntry
         {
             Key = key,
             SourceId = _book.SourceId,
@@ -1201,12 +955,13 @@ public partial class MainWindow : Window
             TotalChapters = _book.Chapters.Count,
             Skin = skin,
             UpdatedAt = DateTimeOffset.Now
-        });
+        };
 
         _historyKey = key;
         _historyChapter = _chapter;
         _historyPage = _page;
         _historySkin = skin;
+        return entry;
     }
 
     private void SwitchSkin(SkinKind kind)
@@ -1220,7 +975,6 @@ public partial class MainWindow : Window
         if (ReferenceEquals(next, _skin)) return;
 
         _skin = next;
-        SaveState();
         SkinHost.Content = _skin;
         SkinHost.UpdateLayout();
         ApplyChrome();
@@ -1228,6 +982,7 @@ public partial class MainWindow : Window
 
         if (_autoZoom || kind == SkinKind.Excel) _zoom = _skin.FitZoom;
         Repaginate(render: true);
+        SaveState();
     }
 
     private void OnKeyDown(object sender, KeyEventArgs e)
@@ -1258,13 +1013,11 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 case Key.Home:
-                    _page = 0;
-                    Render();
+                    Move(Turn.First);
                     e.Handled = true;
                     return;
                 case Key.End:
-                    _page = _pages.Count - 1;
-                    Render();
+                    Move(Turn.Last);
                     e.Handled = true;
                     return;
             }
@@ -1323,10 +1076,10 @@ public partial class MainWindow : Window
             return;
         }
         _wheelSum += e.Delta;
-        if (Math.Abs(_wheelSum) >= 120)
+        while (Math.Abs(_wheelSum) >= 120)
         {
             if (_wheelSum > 0) PrevPage(); else NextPage();
-            _wheelSum = 0;
+            _wheelSum -= Math.Sign(_wheelSum) * 120;
         }
         e.Handled = true;
     }

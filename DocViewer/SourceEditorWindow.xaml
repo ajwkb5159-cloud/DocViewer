@@ -57,6 +57,7 @@
         <Grid Grid.Column="1" Margin="12,0,0,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -68,7 +69,29 @@
                            VerticalAlignment="Center" />
             </StackPanel>
 
-            <DataGrid x:Name="FieldGrid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+            <Border Grid.Row="1" x:Name="AccountPanel" Margin="0,0,0,10" Padding="14,12"
+                    CornerRadius="5" Background="#FFFFFF" BorderBrush="#D6DEE8" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="读者账号" Foreground="#19314C" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border CornerRadius="4" Margin="12,0,0,0" Background="#ECF1F7" Padding="7,3">
+                                <TextBlock x:Name="LoginLabel" Foreground="#365270" FontSize="11.5"/>
+                            </Border>
+                            <TextBlock x:Name="FullTextLabel" Margin="14,0,0,0" VerticalAlignment="Center" FontSize="12"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AccountNote" Foreground="#536577" Margin="0,6,10,0" TextWrapping="Wrap" FontSize="12"/>
+                    </StackPanel>
+                    <Button x:Name="LoginButton" Grid.Column="1" Click="OnAccountAction" Content="登录"
+                            ToolTipService.ShowOnDisabled="True" VerticalAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <DataGrid x:Name="FieldGrid" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False"
                       CanUserDeleteRows="False" CanUserSortColumns="False" HeadersVisibility="None"
                       GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDEDED"
                       Background="#FFFFFF" BorderBrush="#D6D6D6" BorderThickness="1"
@@ -109,19 +132,31 @@
                 </DataGrid.Columns>
             </DataGrid>
 
-            <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid Grid.Row="3" Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="测试词" FontSize="11.5" Foreground="#5A5A5A" VerticalAlignment="Center" />
-                    <TextBox x:Name="TestKeyword" Width="150" Text="测试" Margin="6,0,0,0" />
-                    <TextBlock Text="书号" FontSize="11.5" Foreground="#5A5A5A" VerticalAlignment="Center" Margin="12,0,0,0" />
-                    <TextBox x:Name="TestBookId" Width="120" Margin="6,0,0,0" />
-                    <TextBlock Text="章节" FontSize="11.5" Foreground="#5A5A5A" VerticalAlignment="Center" Margin="12,0,0,0" />
-                    <TextBox x:Name="TestChapterId" Width="150" Margin="6,0,0,0" />
-                </StackPanel>
+                <Grid Margin="0,0,4,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.Resources>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="#5A5A5A"/>
+                            <Setter Property="FontSize" Value="11.5"/>
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                        </Style>
+                    </Grid.Resources>
+                    <TextBlock Text="测试词"/>
+                    <TextBox x:Name="TestKeyword" Grid.Column="1" Text="测试" Margin="6,0,8,0"/>
+                    <TextBlock Grid.Column="2" Text="书号"/>
+                    <TextBox x:Name="TestBookId" Grid.Column="3" Margin="6,0,8,0"/>
+                    <TextBlock Grid.Column="4" Text="章节"/>
+                    <TextBox x:Name="TestChapterId" Grid.Column="5" Margin="6,0,0,0"/>
+                </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Content="测试搜索" Click="OnTestSearch" />
                     <Button Content="测试目录" Click="OnTestCatalog" />
