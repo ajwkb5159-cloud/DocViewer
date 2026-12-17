@@ -69,6 +69,7 @@ public partial class MainWindow : Window
             _closing = true;
             OnlineLibrary.Instance.SourceChanged -= OnSourceChanged;
             StopOnlineSession();
+            try { _library?.Close(); } catch { }
             OnlineLibrary.Instance.Shutdown();
         };
     }
@@ -799,25 +800,40 @@ public partial class MainWindow : Window
     private void ShowLibrary()
     {
         _writer.Flush();
-        if (_library is { IsVisible: true })
+        if (_library is { } library)
         {
-            _library.Activate();
+            if (!library.IsVisible) library.Show();
+            if (library.WindowState == WindowState.Minimized) library.WindowState = WindowState.Normal;
+            library.Activate();
             return;
         }
 
-        _library = new LibraryWindow { Owner = this, Icon = Icon };
-        _library.BookReady += (_, e) =>
+        var next = new LibraryWindow
         {
-            _library?.Close();
+            Icon = Icon,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        var workArea = SystemParameters.WorkArea;
+        next.Left = Math.Clamp(Left + (ActualWidth - next.Width) / 2,
+            workArea.Left, Math.Max(workArea.Left, workArea.Right - next.Width));
+        next.Top = Math.Clamp(Top + (ActualHeight - next.Height) / 2,
+            workArea.Top, Math.Max(workArea.Top, workArea.Bottom - next.Height));
+        next.BookReady += (_, e) =>
+        {
+            next.Close();
             AdoptOnlineBook(e.Book, e.Resume, e.Chapter, e.Page);
         };
-        _library.LocalBookReady += (_, e) =>
+        next.LocalBookReady += (_, e) =>
         {
-            _library?.Close();
+            next.Close();
             OpenLocalHistory(e.Path, e.Chapter, e.Page);
         };
-        _library.Closed += (_, _) => _library = null;
-        _library.Show();
+        next.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_library, next)) _library = null;
+        };
+        _library = next;
+        next.Show();
     }
 
     private void OpenLocalHistory(string path, int chapter, int page)
@@ -840,9 +856,11 @@ public partial class MainWindow : Window
 
     private void ShowHelp()
     {
-        if (_help is { IsVisible: true })
+        if (_help is { } help)
         {
-            _help.Activate();
+            if (!help.IsVisible) help.Show();
+            if (help.WindowState == WindowState.Minimized) help.WindowState = WindowState.Normal;
+            help.Activate();
             return;
         }
 
@@ -881,19 +899,26 @@ public partial class MainWindow : Window
 
     private void ShowNavigation()
     {
-        if (_nav is { IsVisible: true })
+        if (_nav is { } nav)
         {
-            _nav.Activate();
+            if (!nav.IsVisible) nav.Show();
+            if (nav.WindowState == WindowState.Minimized) nav.WindowState = WindowState.Normal;
+            nav.Activate();
             return;
         }
         if (_failedCatalog != null || _openingCatalog) return;
-        _nav = new ChapterWindow(_book, _chapter) { Owner = this, Icon = Icon };
-        _nav.ChapterSelected += (_, index) =>
+        var next = new ChapterWindow(_book, _chapter) { Owner = this, Icon = Icon };
+        next.ChapterSelected += (_, index) =>
         {
             GoChapter(index);
-            _nav?.Close();
+            next.Close();
         };
-        _nav.Show();
+        next.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_nav, next)) _nav = null;
+        };
+        _nav = next;
+        next.Show();
     }
 
     private void SaveState()

@@ -35,7 +35,13 @@ public sealed class OnlineLibrary
 
     private OnlineLibrary()
     {
-        Accounts.Changed += id => SourceChanged?.Invoke(id);
+        Accounts.Changed += id =>
+        {
+            SourceChanged?.Invoke(id);
+            if (id.Equals("qidian", StringComparison.OrdinalIgnoreCase) &&
+                Accounts.Find(id)?.State != LoginState.SignedIn)
+                QidianWebReader.Instance.Reset();
+        };
         AppPaths.Ensure();
         WebAccounts.RegisterBuiltins(Accounts);
     }
@@ -55,6 +61,7 @@ public sealed class OnlineLibrary
             "qimao" => new QimaoSource(definition),
             "fanqie" => new FanqieSource(definition),
             "zongheng" => new ZonghengSource(definition),
+            "qidian" => new QidianSource(definition),
             _ => new CustomSource(definition)
         };
         _sources[sourceId] = source;
@@ -246,5 +253,6 @@ public sealed class OnlineLibrary
     public void Shutdown()
     {
         SidecarClient.Instance.Stop();
+        QidianWebReader.Instance.Shutdown();
     }
 }

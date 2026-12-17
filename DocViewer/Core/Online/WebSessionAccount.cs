@@ -60,7 +60,28 @@ public static class WebLoginSites
         }
     };
 
-    public static IReadOnlyList<WebLoginSite> All { get; } = new[] { Qimao, Fanqie, Zongheng };
+    public static readonly WebLoginSite Qidian = new()
+    {
+        SourceId = "qidian",
+        DisplayName = "起点中文网",
+        HomeUrl = new Uri("https://www.qidian.com/"),
+        NavigationHosts = new[]
+        {
+            "qidian.com", "yuewen.com", "ptlogin2.qq.com", "graph.qq.com",
+            "open.weixin.qq.com", "wx.qq.com"
+        },
+        CookieHosts = new[] { "qidian.com", "yuewen.com" },
+        CaptureUrls = new[]
+        {
+            "https://www.qidian.com/",
+            "https://book.qidian.com/",
+            "https://vipreader.qidian.com/",
+            "https://m.qidian.com/",
+            "https://passport.yuewen.com/"
+        }
+    };
+
+    public static IReadOnlyList<WebLoginSite> All { get; } = new[] { Qimao, Fanqie, Zongheng, Qidian };
 }
 
 /// <summary>Official web-login account provider. The app never sees passwords or purchase endpoints.</summary>

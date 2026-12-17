@@ -402,6 +402,7 @@ public partial class SourceEditorWindow : Window
             "qimao" => new QimaoSource(def),
             "fanqie" => new FanqieSource(def),
             "zongheng" => new ZonghengSource(def),
+            "qidian" => new QidianSource(def),
             _ => new CustomSource(def)
         };
     }

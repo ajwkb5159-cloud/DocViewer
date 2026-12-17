@@ -4,7 +4,7 @@
         Title="文件检索"
         Width="1080" Height="700" MinWidth="860" MinHeight="540"
         WindowStartupLocation="CenterOwner"
-        ShowInTaskbar="False"
+        ShowInTaskbar="True"
         Background="#F5F6F7"
         FontFamily="Microsoft YaHei UI, Segoe UI"
         UseLayoutRounding="True"

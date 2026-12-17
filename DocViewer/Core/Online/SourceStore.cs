@@ -117,7 +117,8 @@ public static class SourceStore
         {
             SourceDefinition.Builtin("qimao", "七猫小说", 1200),
             SourceDefinition.Builtin("fanqie", "番茄小说", 1500, useSidecar: true),
-            SourceDefinition.Builtin("zongheng", "纵横小说", 1200)
+            SourceDefinition.Builtin("zongheng", "纵横小说", 1200),
+            SourceDefinition.Builtin("qidian", "起点中文网", 1200)
         };
 
         SourcesConfig? config = null;
